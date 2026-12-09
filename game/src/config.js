@@ -1,33 +1,25 @@
-// Lentera Kota — every tuning number, colour and score value in one place.
-// The table is a fixed 1280x720 logical area; the renderer scales it to the
-// window, so no rule below depends on the screen size.
-export const FIELD = { width: 1280, height: 720 };
+// Lentera Kota — every tuning number and colour in one place.
+// The playfield is a fixed 1280x720 logical area; the renderer scales it to
+// the window, so no rule below depends on the screen size. The table itself
+// lives below the HUD (y 100..684) and above the control strip (y 688..716).
+
+export const FIELD = { width: 1280, height: 720, tableTop: 100, tableBottom: 684 };
 
 /** The simulation's fixed step, in seconds: 60 updates a second whatever the display's rate. */
 export const STEP = 1 / 60;
 
-/** Pixels per second squared pulling the ball down. */
 export const GRAVITY = 1500;
+export const BALL_RADIUS = 14;
+export const BALL_MAX_SPEED = 1500;
 
-/** The ball: big on purpose, so it reads at a glance on a 768 px contact sheet. */
-export const BALL = { radius: 14, restitution: 0.55, maxSpeed: 1600 };
-
-/** How many balls a game starts with, and the most extra balls can raise it to. */
+/** Balls a game starts with; extra balls can raise the count to MAX_BALLS. */
 export const BALLS_PER_GAME = 3;
 export const MAX_BALLS = 5;
-
-/** Seconds of ball save after a launch: a drain inside this window returns the ball. */
+/** Seconds after a launch during which a drain hands the ball back. */
 export const BALL_SAVE_SECONDS = 12;
 
-/** Nudges inside this window count toward a tilt; the tilt then lasts this long. */
-export const TILT_WINDOW_SECONDS = 4;
-export const TILT_NUDGES = 3;
-export const TILT_SECONDS = 5;
-
-/** A scoring hit within this many seconds of the last one extends the combo. */
-export const COMBO_WINDOW_SECONDS = 3;
-
-export const SCORE = {
+/** Points for each kind of hit. Mission and jackpot points are fixed, never multiplied. */
+export const POINTS = {
   bumper: 100,
   slingshot: 50,
   target: 250,
@@ -35,59 +27,53 @@ export const SCORE = {
   orbit: 750,
   ramp: 1000,
   skillShot: 2500,
-  missionOne: 5000,
-  missionTwo: 15000,
-  jackpot: 50000,
+  mission1: 5000,
+  mission2: 15000,
+  jackpotBase: 50000,
   jackpotStep: 25000,
-  endOfBallPerLantern: 500,
+  kotaStretch: 2500,
 };
 
-/** The twelve lanterns, in the order they are counted: 3 bumpers, 3 targets,
- *  4 rollover lanes, 2 ramp mouths. The numbers in the title, the HUD and the
- *  submit title all come from this one list. */
-export const LANTERN_KINDS = {
-  bumper: 'bumper',
-  target: 'target',
-  lane: 'lane',
-  ramp: 'ramp',
-};
+/** Combo: hits chained inside COMBO_WINDOW seconds raise the multiplier. */
+export const COMBO = { window: 3, hitsForX2: 5, hitsForX3: 10, hitsForX5: 20 };
 
+/** The twelve lanterns: 3 bumpers + 3 standup targets + 4 rollover lanes + 2 ramp mouths. */
+export const LANTERN_COUNT = 12;
+
+/** The three chained missions, in order. */
 export const MISSIONS = [
-  { lanterns: 4, name: 'Empat Lentera', bonus: SCORE.missionOne, multiplier: 2 },
-  { lanterns: 8, name: 'Delapan Lentera', bonus: SCORE.missionTwo, multiplier: 3 },
-  { lanterns: 12, name: 'FESTIVAL AGUNG', bonus: SCORE.jackpot, multiplier: 3 },
+  { name: 'GERBANG KOTA', short: 'MISI 1', goal: 'KOTA + LEN', need: 7, reward: POINTS.mission1 },
+  { name: 'ARAK-ARAKAN', short: 'MISI 2', goal: '3 ramp', need: 3, reward: POINTS.mission2 },
+  { name: 'SERIBU LENTERA', short: 'MISI 3', goal: '12 lentera', need: 12, reward: POINTS.jackpotBase },
 ];
 
-/** Combo hits needed for each multiplier step. */
-export const COMBO_STEPS = [
-  { hits: 5, multiplier: 2 },
-  { hits: 10, multiplier: 3 },
-  { hits: 20, multiplier: 5 },
-];
-
-/** The plunger power window that lands the skill shot lane. */
-export const SKILL_SHOT = { min: 0.6, max: 0.76 };
+/** Nudge: three nudges inside this window tilt the table. */
+export const TILT = { nudges: 3, window: 4, frozenSeconds: 5 };
 
 export const PALETTE = {
-  backdrop: '#0b0c2a',
+  backdrop: '#0d0e2a',
   table: '#1a1b4b',
-  tableEdge: '#2e2f6e',
+  tableEdge: '#2c2e6b',
   gold: '#ffc107',
-  goldBright: '#ffe082',
-  lanternLit: '#ffd54f',
-  lanternUnlit: '#4a4a5e',
-  river: '#00838f',
+  goldBright: '#ffd54f',
+  goldDim: '#8a6d1a',
+  lanternOff: '#4a4a58',
+  red: '#e53935',
+  teal: '#00838f',
+  tealBright: '#26c6da',
+  river: '#0b5f6b',
   flipper: '#ff6d00',
-  flipperTip: '#fff3e0',
-  ball: '#fff8e1',
-  ballGlow: '#ffd54f',
-  drain: '#05051a',
-  text: '#f5f0ff',
-  muted: '#b9b3e0',
-  panel: '#23245c',
+  flipperTip: '#ffffff',
+  ball: '#fff3c4',
+  text: '#ffffff',
+  textDim: '#b9bce8',
+  muted: '#8b93a3',
+  panel: '#23245a',
   panelEdge: '#ffc107',
-  safe: '#69f0ae',
-  slingshot: '#7e57c2',
+  dmd: '#10112e',
+  dmdText: '#ffb300',
+  danger: '#ff5252',
+  ok: '#69f0ae',
 };
 
 export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';

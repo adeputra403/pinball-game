@@ -1,110 +1,110 @@
-// Lentera Kota — keyboard and mouse. Held keys flip the flippers; the space
-// bar charges the plunger while it is held and launches on release; one-shot
-// presses (start, pause, nudge, mute) are queued as bit flags and taken once
-// by the loop, so a press between two frames is never lost or counted twice.
+// Lentera Kota — keyboard and mouse input. Held keys give the flipper and
+// plunger state; one-shot presses (launch, nudge, start, pause, mute) are
+// queued and taken once per frame, so a press between two frames is never
+// lost and never counted twice.
+
 export const ACTION_CONFIRM = 1;
 export const ACTION_PAUSE = 2;
-export const ACTION_NUDGE = 4;
-export const ACTION_MUTE = 8;
 
-const LEFT_FLIPPER = new Set(['KeyZ', 'ShiftLeft', 'ArrowLeft']);
-const RIGHT_FLIPPER = new Set(['Slash', 'ShiftRight', 'ArrowRight']);
-const CONFIRM = new Set(['Enter']);
-const PLUNGE = new Set(['Space']);
-const PAUSE = new Set(['KeyP', 'Escape']);
-const NUDGE = new Set(['KeyN']);
-const MUTE = new Set(['KeyM']);
+const LEFT_KEYS = new Set(['KeyZ', 'ShiftLeft', 'ArrowLeft']);
+const RIGHT_KEYS = new Set(['Slash', 'ShiftRight', 'ArrowRight']);
+const CONFIRM_KEYS = new Set(['Space', 'Enter']);
+const PAUSE_KEYS = new Set(['KeyP', 'Escape']);
 
-export function createInput(target) {
-  let leftFlipper = false;
-  let rightFlipper = false;
+export function createInput(canvas, onFirstGesture) {
+  let left = false;
+  let right = false;
   let plungerHeld = false;
-  let actions = 0;
-  let plungerPressedAt = 0;
+  let plungerReleased = false;
+  let nudge = false;
+  let confirm = false;
+  let pause = false;
+  let mute = false;
+  let gestured = false;
+
+  function gesture() {
+    if (!gestured) {
+      gestured = true;
+      if (onFirstGesture) onFirstGesture();
+    }
+  }
 
   window.addEventListener('keydown', (event) => {
-    if (LEFT_FLIPPER.has(event.code)) leftFlipper = true;
-    else if (RIGHT_FLIPPER.has(event.code)) rightFlipper = true;
-    else if (PLUNGE.has(event.code)) {
-      if (!event.repeat) {
-        plungerHeld = true;
-        plungerPressedAt = performance.now();
-      }
-    } else if (CONFIRM.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_CONFIRM;
-    } else if (PAUSE.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_PAUSE;
-    } else if (NUDGE.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_NUDGE;
-    } else if (MUTE.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_MUTE;
+    gesture();
+    if (LEFT_KEYS.has(event.code)) left = true;
+    else if (RIGHT_KEYS.has(event.code)) right = true;
+    else if (event.code === 'Space') {
+      plungerHeld = true;
+      if (!event.repeat) confirm = true;
+    } else if (CONFIRM_KEYS.has(event.code)) {
+      if (!event.repeat) confirm = true;
+    } else if (PAUSE_KEYS.has(event.code)) {
+      if (!event.repeat) pause = true;
+    } else if (event.code === 'KeyN') {
+      if (!event.repeat) nudge = true;
+    } else if (event.code === 'KeyM') {
+      if (!event.repeat) mute = true;
     } else return;
     event.preventDefault();
   });
   window.addEventListener('keyup', (event) => {
-    if (LEFT_FLIPPER.has(event.code)) leftFlipper = false;
-    else if (RIGHT_FLIPPER.has(event.code)) rightFlipper = false;
-    else if (PLUNGE.has(event.code)) plungerHeld = false;
+    if (LEFT_KEYS.has(event.code)) left = false;
+    else if (RIGHT_KEYS.has(event.code)) right = false;
+    else if (event.code === 'Space') {
+      plungerHeld = false;
+      plungerReleased = true;
+    }
   });
   // A key released while the tab is hidden never sends keyup: let go of everything on blur.
   window.addEventListener('blur', () => {
-    leftFlipper = false;
-    rightFlipper = false;
+    left = false;
+    right = false;
     plungerHeld = false;
   });
 
-  // Mouse: the lower left and right quarters flip; the plunger lane charges
-  // while the pointer is held there and launches on release; buttons on the
-  // title and game-over panels confirm. Coordinates arrive already scaled to
-  // the 1280x720 logical field by the caller.
-  target.addEventListener('pointerdown', (event) => {
-    const rect = target.getBoundingClientRect();
+  // Mouse: the lower left and right of the table are the flippers; the
+  // plunger lane on the far right is the plunger; a click anywhere on the
+  // title screen starts, and on the game-over screen plays again.
+  canvas.addEventListener('pointerdown', (event) => {
+    gesture();
+    const rect = canvas.getBoundingClientRect();
     const x = ((event.clientX - rect.left) / rect.width) * 1280;
     const y = ((event.clientY - rect.top) / rect.height) * 720;
-    if (y > 480 && x < 640) leftFlipper = true;
-    else if (y > 480 && x >= 640) rightFlipper = true;
-    if (x > 1180) {
-      plungerHeld = true;
-      plungerPressedAt = performance.now();
-    }
-    actions |= ACTION_CONFIRM;
+    if (x > 1216) plungerHeld = true;
+    else if (y > 480 && x < 640) left = true;
+    else if (y > 480 && x >= 640) right = true;
+    // Every click also counts as a confirm: on the title screen it starts
+    // the game, on the game-over screen it plays again; in play it is ignored.
+    confirm = true;
   });
-  target.addEventListener('pointerup', (event) => {
-    const rect = target.getBoundingClientRect();
+  canvas.addEventListener('pointerup', (event) => {
+    const rect = canvas.getBoundingClientRect();
     const x = ((event.clientX - rect.left) / rect.width) * 1280;
-    if (yOf(event, rect) > 480 && x < 640) leftFlipper = false;
-    else if (yOf(event, rect) > 480 && x >= 640) rightFlipper = false;
+    if (x > 1216) {
+      plungerHeld = false;
+      plungerReleased = true;
+    }
+    left = false;
+    right = false;
+  });
+  canvas.addEventListener('pointercancel', () => {
+    left = false;
+    right = false;
     plungerHeld = false;
   });
-  target.addEventListener('pointerleave', () => {
-    leftFlipper = false;
-    rightFlipper = false;
-    plungerHeld = false;
-  });
-
-  function yOf(event, rect) {
-    return ((event.clientY - rect.top) / rect.height) * 720;
-  }
 
   return {
-    leftFlipper() { return leftFlipper; },
-    rightFlipper() { return rightFlipper; },
-    plungerHeld() { return plungerHeld; },
-    plungerHeldSeconds() { return plungerHeld ? (performance.now() - plungerPressedAt) / 1000 : 0; },
-    /** The one-shot presses since the last call, as ACTION_* flags. */
-    takeActions() {
-      const taken = actions;
-      actions = 0;
-      return taken;
-    },
-    /** For the tests and the shot stager: press a flipper without a real key. */
-    pressFlipper(side, down) {
-      if (side === 'left') leftFlipper = down;
-      else rightFlipper = down;
-    },
-    holdPlunger(down) {
-      plungerHeld = down;
-      if (down) plungerPressedAt = performance.now();
+    /** The live state; one-shot flags are cleared by takeSnapshot. */
+    takeSnapshot() {
+      const snapshot = {
+        left, right, plungerHeld, plungerReleased, nudge, confirm, pause, mute,
+      };
+      plungerReleased = false;
+      nudge = false;
+      confirm = false;
+      pause = false;
+      mute = false;
+      return snapshot;
     },
   };
 }

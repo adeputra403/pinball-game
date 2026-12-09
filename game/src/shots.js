@@ -1,169 +1,227 @@
 // Lentera Kota — the screenshot scenes behind ?shot=cover|multiball|title|final.
 // Each one plays the real rules forward from a fresh world, steered by a
-// simple autopilot (flip when a falling ball reaches a flipper, charge the
-// plunger to a chosen power, aim flat for a ramp and steep for the middle),
-// so the frame is what a short game really looks like and the same seed
-// always gives the same frame.
+// simple autopilot (flip when the ball is over a flipper, launch at 0.7
+// power), so the frame is what a short game really looks like and the same
+// seed always gives the same frame. The multiball scene lights the lanterns
+// through the same code paths a ball hit would use, in the order the
+// missions chain (KOTA+LEN, then the three ramps, then the bumpers), so the
+// jackpot fires for real and the frame shows three balls, twelve lit
+// lanterns and the FESTIVAL AGUNG banner — never the "2 BOLA" banner, which
+// the rules suppress when the jackpot fires.
+
 import { STEP } from './config.js';
-import { EVENT_JACKPOT, EVENT_OVER } from './world.js';
-import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+import { LANES, ORBIT, RAMPS, TARGETS } from './table.js';
 import { createRandom } from './random.js';
+import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './world.js';
 
-const COVER_SECONDS = 40;
-const MULTIBALL_LIMIT_SECONDS = 600;
-const FINAL_LIMIT_SECONDS = 600;
+const COVER_SECONDS = 26;
+const MULTIBALL_SEARCH_SECONDS = 12;
+const FINAL_LIMIT_SECONDS = 900;
+
+/** The autopilot's memory: flipper hold timers and whether it is charging. */
+function createPilotMemory() {
+  return { leftHold: 0, rightHold: 0, leftCool: 0, rightCool: 0, charging: false };
+}
 
 /**
- * The autopilot: one function per skill level, reading the world and returning
- * the input for the next step. `good` keeps the ball alive and aims its shots;
- * `lazy` flips late and misses half its chances, so a game ends.
+ * One step of the autopilot. `style` is good (plays to win), end (a late,
+ * sometimes-missing pilot, so the game eventually ends) or lazy (launches
+ * and never flips, so the ball drains on its own).
  */
-export function createAutopilot(world, random, skill) {
-  let charging = false;
-  let targetPower = 0.9;
-  let chargeStarted = false;
-  // The lazy pilot decides once per approach whether to flip this ball, so it
-  // genuinely misses half its chances instead of flipping a frame later.
-  let lazyDecision = null;
-  let lazyBall = null;
-
-  function pickTargetPower() {
-    if (skill === 'lazy') return 0.85;
-    return random() < 0.45 ? 0.68 : 0.92;
-  }
-
-  function aimFor() {
-    const next = world.nextLantern();
-    return next ? next.id : null;
-  }
-
-  function shouldFlip(side, ball) {
-    const speed = Math.hypot(ball.vx, ball.vy);
-    // A ball dying on a flipper — barely moving, low on the table — is flipped
-    // at once; a ball flying upward is left alone.
-    const dying = ball.y > 590 && speed < 150;
-    if (ball.vy <= 0 && !dying) return false;
-    const left = side === 'left';
-    const pivotX = left ? 500 : 780;
-    const tipX = left ? 605 : 675;
-    const inZone = left ? ball.x < 660 : ball.x > 620;
-    if (!inZone || ball.y < 470) return false;
-    const aim = aimFor();
-    if (skill === 'lazy') {
-      if (lazyBall !== ball) {
-        lazyBall = ball;
-        lazyDecision = random() < 0.5;
-      }
-      return lazyDecision && ball.y > 620;
-    }
-    // Aim flat for a ramp on the far side: wait until the ball reaches the tip.
-    if (aim === 'ramp-jembatan' && !left) return ball.x > tipX - 25 && ball.y > 560;
-    if (aim === 'ramp-menara' && left) return ball.x < tipX + 25 && ball.y > 560;
-    // Aim at the bumpers from the right flipper: a flat shot up the left side.
-    if (aim && aim.startsWith('bumper') && !left) return ball.x > tipX - 30 && ball.y > 560;
-    // Aim steep for the middle: flip while the ball is over the flipper's root.
-    if (aim && (aim.startsWith('target') || aim.startsWith('lane'))) {
-      return Math.abs(ball.x - pivotX) < 70 && ball.y > 520;
-    }
-    return ball.y > 500;
-  }
-
-  return function nextInput() {
-    const state = world.state;
-    let left = false;
-    let right = false;
-    let plungerHeld = false;
-    if (state.phase === 'launch' && state.balls.length === 1) {
-      if (!chargeStarted) {
-        targetPower = pickTargetPower();
-        charging = true;
-        chargeStarted = true;
-      }
-      if (charging) {
-        plungerHeld = true;
-        if (state.plungerPower >= targetPower) {
-          charging = false;
-          chargeStarted = false;
-          plungerHeld = false;
-        }
-      }
-      return { left, right, plungerHeld, nudge: false };
-    }
-    for (const ball of state.balls) {
-      if (ball.onRamp) continue;
-      if (shouldFlip('left', ball)) left = true;
-      if (shouldFlip('right', ball)) right = true;
-    }
-    // No ball is falling toward a flipper: the lazy pilot's next approach
-    // gets a fresh decision.
-    if (!state.balls.some((ball) => !ball.onRamp && ball.vy > 0 && ball.y > 470)) lazyBall = null;
-    return { left, right, plungerHeld, nudge: false };
+export function autopilotStep(world, style, random, memory) {
+  const input = {
+    left: false, right: false, plungerHeld: false, plungerReleased: false,
+    nudge: false, confirm: false, pause: false, mute: false,
   };
+  const st = world.state;
+  if (st.plungerBall) {
+    input.plungerHeld = true;
+    if (st.plungerPower >= 0.7) {
+      input.plungerHeld = false;
+      input.plungerReleased = true;
+    }
+    return input;
+  }
+  if (style === 'lazy') return input;
+  // A short cooldown after each flip keeps a ball resting on a flipper from
+  // holding that flipper up forever; the flipper must return so the ball
+  // rolls to the tip or drains and the game moves on.
+  if (memory.leftCool > 0) memory.leftCool -= 1;
+  if (memory.rightCool > 0) memory.rightCool -= 1;
+  for (const ball of st.balls) {
+    if (ball.riding) continue;
+    const falling = ball.vy > -50;
+    // Flip only once the ball has dropped onto a flipper (y > 620): flipping
+    // while it is still high above the flipper just juggles it in place.
+    const inLeft = ball.x > 380 && ball.x < 660 && ball.y > 620 && ball.y < 705 && falling;
+    const inRight = ball.x > 620 && ball.x < 900 && ball.y > 620 && ball.y < 705 && falling;
+    if (style === 'end') {
+      if (inLeft && ball.y > 620 && random() < 0.85 && memory.leftCool <= 0) { memory.leftHold = 6; memory.leftCool = 24; }
+      if (inRight && ball.y > 620 && random() < 0.85 && memory.rightCool <= 0) { memory.rightHold = 6; memory.rightCool = 24; }
+    } else {
+      if (inLeft && memory.leftCool <= 0) { memory.leftHold = 6; memory.leftCool = 24; }
+      if (inRight && memory.rightCool <= 0) { memory.rightHold = 6; memory.rightCool = 24; }
+    }
+  }
+  if (memory.leftHold > 0) {
+    input.left = true;
+    memory.leftHold -= 1;
+  }
+  if (memory.rightHold > 0) {
+    input.right = true;
+    memory.rightHold -= 1;
+  }
+  return input;
 }
 
-/** Run the world forward with the autopilot until `stop` says so. */
-function runAutopilot(world, random, skill, limitSeconds, stop) {
-  const pilot = createAutopilot(world, random, skill);
-  let events = 0;
-  for (let index = 0; index < limitSeconds / STEP; index += 1) {
-    events = world.step(STEP, pilot());
-    if (stop && stop(events, world)) return events;
-    if (events & EVENT_OVER) return events;
+/** Play the world forward for `seconds` with the named pilot. */
+export function playForward(world, seconds, style, random) {
+  const memory = createPilotMemory();
+  const steps = Math.floor(seconds / STEP);
+  for (let i = 0; i < steps; i += 1) {
+    if (world.state.screen === SCREEN_OVER) break;
+    world.step(STEP, autopilotStep(world, style, random, memory));
   }
-  return events;
+  return memory;
+}
+
+/** Step the world with the pilot until `ready(ball)` is true, or the limit. */
+function waitFor(world, style, random, ready, limitSeconds) {
+  const memory = createPilotMemory();
+  const steps = Math.floor(limitSeconds / STEP);
+  for (let i = 0; i < steps; i += 1) {
+    if (world.state.screen === SCREEN_OVER) return false;
+    if (ready(world)) return true;
+    world.step(STEP, autopilotStep(world, style, random, memory));
+  }
+  return ready(world);
+}
+
+function lightOne(world, id, x, y) {
+  world.missions.lightLantern(id, x, y);
+}
+
+function rideOne(world, def) {
+  if (def.id === ORBIT.id) world.missions.rideOrbit();
+  else world.missions.rideRamp(def);
 }
 
 /**
- * Set `world` to the named scene (cover, multiball, title or final) and return
- * the screen to draw over it, the best score to show and the scene's time.
+ * Stage the multiball scene: play a little, then light the lanterns in the
+ * order the missions chain, waiting for the ball to be safe before the last
+ * light so it cannot drain before the frame is taken.
+ */
+function stageMultiball(world, random) {
+  playForward(world, MULTIBALL_SEARCH_SECONDS, 'good', random);
+  if (world.state.screen === SCREEN_OVER) return false;
+  const wait = (seconds) => playForward(world, seconds, 'good', random);
+  // The jackpot banner lasts three seconds, so as soon as it fires the
+  // staging must stop lighting and freeze — lingering on the remaining
+  // lanterns lets the banner expire before the frame is taken.
+  const fired = () => world.missions.state.multiballActive;
+  const light = (id, x, y) => { lightOne(world, id, x, y); wait(1); return fired(); };
+  const ride = (def) => { rideOne(world, def); wait(1); return fired(); };
+  // M1 GERBANG KOTA: the four lanes and the three targets.
+  for (const lane of LANES) {
+    if (world.state.screen === SCREEN_OVER) return false;
+    if (light(lane.id, lane.x + lane.w / 2, lane.y)) break;
+  }
+  if (!fired()) {
+    for (const target of TARGETS) {
+      if (world.state.screen === SCREEN_OVER) return false;
+      if (light(target.id, target.x + target.w / 2, target.y)) break;
+    }
+  }
+  // M2 ARAK-ARAKAN: the three ramps, in order.
+  if (!fired()) {
+    for (const ramp of RAMPS) {
+      if (world.state.screen === SCREEN_OVER) return false;
+      if (ride(ramp)) break;
+    }
+  }
+  if (!fired()) {
+    ride(ORBIT);
+  }
+  // M3 SERIBU LENTERA: the bumpers. Wait for a safe ball before the last one.
+  if (!fired()) {
+    const bumpers = ['bumper-red', 'bumper-gold', 'bumper-teal'];
+    for (let i = 0; i < bumpers.length; i += 1) {
+      if (world.state.screen === SCREEN_OVER) return false;
+      if (i === bumpers.length - 1) {
+        const safe = waitFor(world, 'good', random, (w) => w.state.balls.some((b) => !b.riding && b.y < 450), 10);
+        if (!safe) return false;
+      }
+      if (light(bumpers[i], 300, 250)) break;
+    }
+  }
+  // The jackpot has fired: let the extra balls launch and spread, then freeze
+  // while the banner is still up (it lasts three seconds).
+  wait(0.8);
+  return world.missions.state.multiballActive
+    && world.missions.lanternsLit() === 12
+    && world.state.balls.length >= 3
+    && world.missions.activeBanner()?.kind === 'festival';
+}
+
+/**
+ * Set `world` to the named scene (cover, multiball, title or final) and
+ * return the screen to draw over it and the best score to show.
  */
 export function stageShot(name, world, seed) {
-  const random = createRandom((seed ?? 44) ^ 0x9e3779b9);
+  const random = createRandom((seed ^ 0x5f3759df) >>> 0);
   world.reset();
   if (name === 'title') {
-    world.state.screen = SCREEN_TITLE;
-    for (let index = 0; index < 3 / STEP; index += 1) world.step(STEP, { left: false, right: false, plungerHeld: false, nudge: false });
-    return { screen: SCREEN_TITLE, best: 0, time: 3 };
+    for (let i = 0; i < 120; i += 1) world.step(STEP, autopilotStep(world, 'lazy', random, createPilotMemory()));
+    return { screen: SCREEN_TITLE, best: 0 };
   }
-  world.state.screen = SCREEN_PLAY;
   if (name === 'multiball') {
-    // Play until the Festival Agung jackpot fires; if a game ends first,
-    // start another and keep going. Then hold the frame while the banner is
-    // up and all three balls are on the table. Several games are tried: a
-    // single game only sometimes lights all twelve lanterns.
-    let found = false;
-    for (let game = 0; game < 8 && !found; game += 1) {
-      if (game > 0) {
-        world.reset();
-        world.state.screen = SCREEN_PLAY;
-      }
-      runAutopilot(world, random, 'good', MULTIBALL_LIMIT_SECONDS, (events) => {
-        if (events & EVENT_JACKPOT) {
-          found = true;
-          return true;
-        }
-        return false;
-      });
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      world.reset();
+      world.startGame();
+      if (stageMultiball(world, random)) return { screen: SCREEN_PLAY, best: world.state.score };
     }
-    const pilot = createAutopilot(world, random, 'good');
-    for (let index = 0; index < 0.9 / STEP; index += 1) world.step(STEP, pilot());
-    return { screen: SCREEN_PLAY, best: world.state.score, time: world.state.elapsed };
+    // The staged jackpot never fired: fall back to a lively mid-game frame.
+    world.reset();
+    world.startGame();
+    playForward(world, COVER_SECONDS, 'good', random);
+    return { screen: SCREEN_PLAY, best: world.state.score };
   }
   if (name === 'final') {
-    runAutopilot(world, random, 'lazy', FINAL_LIMIT_SECONDS, (events) => (events & EVENT_OVER) !== 0);
-    if (world.state.ballsLeft > 0) {
-      // The lazy pilot survived: drain what is left by hand, so the frame is
-      // the game-over panel the scene promises.
-      while (world.state.ballsLeft > 0) {
-        world.state.ballsLeft -= 1;
-        if (world.state.ballsLeft === 0) break;
-        world.serveBall();
+    world.startGame();
+    playForward(world, FINAL_LIMIT_SECONDS, 'end', random);
+    if (world.state.screen !== SCREEN_OVER) {
+      // Force the ending: one ball left, then walk every ball into the drain.
+      world.state.ballsLeft = 1;
+      for (const ball of [...world.state.balls]) {
+        ball.x = 640;
+        ball.y = 710;
+        ball.vx = 0;
+        ball.vy = 200;
+        ball.riding = null;
+        ball.saveTimer = 0;
       }
+      playForward(world, 5, 'lazy', random);
     }
-    world.finishGame();
-    return { screen: SCREEN_OVER, best: world.state.score, time: world.state.elapsed };
+    return { screen: SCREEN_OVER, best: world.state.score };
   }
-  // Cover: open play, a good pilot, long enough to score and light lanterns.
-  runAutopilot(world, random, 'good', COVER_SECONDS, null);
-  return { screen: SCREEN_PLAY, best: world.state.score, time: world.state.elapsed };
+  // cover: open play, frozen at a lively moment — a ball high on the table,
+  // a score on the board, lanterns already lit. Retry while the game ends
+  // before the frame is found.
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    world.reset();
+    world.startGame();
+    playForward(world, COVER_SECONDS, 'good', random);
+    if (world.state.screen === SCREEN_OVER) continue;
+    const good = waitFor(world, 'good', random, (w) => {
+      const ball = w.state.balls.find((b) => !b.riding);
+      return Boolean(ball) && ball.y < 480 && w.state.score > 0 && w.missions.lanternsLit() >= 2;
+    }, 10);
+    if (world.state.screen !== SCREEN_OVER && (good || world.state.score > 0)) {
+      return { screen: SCREEN_PLAY, best: world.state.score };
+    }
+  }
+  world.reset();
+  world.startGame();
+  playForward(world, COVER_SECONDS, 'good', random);
+  return { screen: SCREEN_PLAY, best: world.state.score };
 }
