@@ -13,7 +13,7 @@ import { SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './world.j
 
 export { SCREEN_TITLE, SCREEN_PLAY, SCREEN_PAUSED, SCREEN_OVER };
 
-const CONTROL_TEXT = 'Z / : Flipper   •   Spasi: Luncurkan   •   N: Nudge   •   P: Jeda   •   M: Suara';
+const CONTROL_TEXT = 'Z/← flipper kiri · /→ flipper kanan · tahan Spasi lalu lepas untuk luncurkan · N goyang meja (3× = TILT) · Enter mulai · M suara · P jeda';
 
 export function createRenderer(canvas) {
   const context = canvas.getContext('2d');
@@ -940,15 +940,20 @@ export function createRenderer(canvas) {
   }
 
   function drawControlStrip() {
-    // No solid background: the apron walls run to y 705, and a bar here
-    // would hide their ends. The table itself is dark enough for the text.
+    // A solid apron bar, painted after the table: at rest the flipper tips
+    // dip to y 700 and their orange bodies broke the letterforms of the
+    // middle words ("Luncurkan", "Nudge"). On the bar the text sits on a
+    // clean dark field and the flipper tips end at the apron line, as on a
+    // real table; the DRAIN label above the bar stays visible.
+    context.fillStyle = PALETTE.dmd;
+    context.fillRect(0, 686, FIELD.width, FIELD.height - 686);
     context.strokeStyle = '#2c2e6b';
     context.lineWidth = 1;
     context.beginPath();
-    context.moveTo(0, 686);
-    context.lineTo(FIELD.width, 686);
+    context.moveTo(0, 686.5);
+    context.lineTo(FIELD.width, 686.5);
     context.stroke();
-    text(CONTROL_TEXT, FIELD.width / 2, 708, 15, PALETTE.textDim, 'center');
+    text(CONTROL_TEXT, FIELD.width / 2, 708, 15, PALETTE.text, 'center', 'bold');
   }
 
   function drawPanel(title, lines, prompt, accent, width) {
@@ -981,7 +986,8 @@ export function createRenderer(canvas) {
       'MISI 2 — ARAK-ARAKAN: lewati 3 ramp  (+15.000, ×3)',
       'MISI 3 — SERIBU LENTERA: 12 lentera → FESTIVAL AGUNG (JACKPOT 50.000 + 3 BOLA)',
       '',
-      'Z / : Flipper   •   Spasi: Luncurkan   •   N: Nudge   •   P: Jeda   •   M: Suara',
+      'Z/← flipper kiri  ·  /→ flipper kanan  ·  tahan Spasi lalu lepas untuk luncurkan',
+      'N goyang meja (3× = TILT)  ·  Enter mulai  ·  M suara  ·  P jeda',
     ];
     // Wide panel (840): the MISI 3 line and the premise ran past the old 620
     // edge and touched the border.
