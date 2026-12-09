@@ -54,6 +54,11 @@ export const PALETTE = {
   backdrop: '#0d0e2a',
   table: '#1a1b4b',
   tableEdge: '#2c2e6b',
+  skyTop: '#101130',
+  skyBottom: '#241c50',
+  rampWood: '#5a3d16',
+  rampWoodMid: '#a67c2e',
+  lanternRed: '#e53935',
   gold: '#ffc107',
   goldBright: '#ffd54f',
   goldDim: '#8a6d1a',
@@ -77,6 +82,15 @@ export const PALETTE = {
 };
 
 export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+
+/**
+ * The display face for titles and banners: a heavy rounded sans, in the
+ * Bungee style. No webfont is fetched (the game is offline): this is the
+ * locally installed Noto Sans Black/ExtraBold, falling back to the system
+ * bold face on a machine without it. Its O is a clean circle, which also
+ * ends the lane tiles' "Ö" look.
+ */
+export const FONT_DISPLAY = '"Noto Sans", system-ui, -apple-system, "Segoe UI", sans-serif';
 
 /** Where the best score is kept between visits (this browser only). */
 export const BEST_KEY = 'lentera-kota.best';

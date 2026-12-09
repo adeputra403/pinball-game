@@ -5,8 +5,11 @@
 
 import { randomRange } from './random.js';
 
-/** Floating score text never leaves this box (the SUNGAI label sits at x < 180). */
-const TEXT_BOX = { x: 200, y: 150, w: 880, h: 470 };
+/** Floating score text never leaves this box: below the K-O-T-A lane row
+ * (which ends at y 172) and clear of the SUNGAI label on the left edge.
+ * Texts rise as they fade, so the box starts at y 230 to keep them off
+ * the lanes even at the end of their life. */
+const TEXT_BOX = { x: 200, y: 230, w: 880, h: 390 };
 
 export function createParticles(random) {
   const sparks = [];
@@ -67,7 +70,34 @@ function burstFirework(particles, rocket) {
 export function floatScore(particles, x, y, text, color) {
   const cx = Math.max(TEXT_BOX.x, Math.min(TEXT_BOX.x + TEXT_BOX.w, x));
   const cy = Math.max(TEXT_BOX.y, Math.min(TEXT_BOX.y + TEXT_BOX.h, y));
-  particles.texts.push({ x: cx, y: cy, text, color: color ?? '#ffd54f', age: 0, life: 1.1 });
+  // Place the text where it overlaps nothing: try the spawn point, then
+  // 30 px steps up/down and sideways, so two awards never share a line
+  // ("SKILL SHOT +2.500+1500" in one garbled row). Overlap is measured on
+  // the texts' real extents, not their centres — the old 260 px window
+  // treated far-apart texts as colliding and the search fell through to
+  // the spawn point. The lane row (above y 190) and the L-E-N target row
+  // (y 259..352 across x 560..756) are keep-outs.
+  const widthOf = (s) => s.length * 12;
+  const hitsTargets = (px, py, s) => {
+    const w = widthOf(s);
+    return py + 11 > 259 && py - 11 < 352 && px + w / 2 > 560 && px - w / 2 < 756;
+  };
+  const overlaps = (o, px, py) => Math.abs(o.x - px) < (widthOf(o.text) + widthOf(text)) / 2 + 10
+    && Math.abs(o.y - py) < 26;
+  let px = cx;
+  let py = cy;
+  for (const [dx, dy] of [[0, 0], [0, -30], [0, 30], [150, 0], [-150, 0], [0, -60], [0, 60], [300, 0], [-300, 0], [150, -30], [-150, -30]]) {
+    const candX = Math.max(TEXT_BOX.x, Math.min(TEXT_BOX.x + TEXT_BOX.w, cx + dx));
+    const candY = cy + dy;
+    if (candY < 190 || candY > TEXT_BOX.y + TEXT_BOX.h) continue;
+    if (hitsTargets(candX, candY, text)) continue;
+    if (!particles.texts.some((o) => overlaps(o, candX, candY))) {
+      px = candX;
+      py = candY;
+      break;
+    }
+  }
+  particles.texts.push({ x: px, y: py, text, color: color ?? '#ffd54f', age: 0, life: 1.1 });
 }
 
 export function stepParticles(particles, dt) {
@@ -94,7 +124,7 @@ export function stepParticles(particles, dt) {
   particles.rockets = particles.rockets.filter((r) => r.age < r.life);
   for (const text of particles.texts) {
     text.age += dt;
-    text.y -= 42 * dt;
+    text.y -= 30 * dt;
   }
   particles.texts = particles.texts.filter((t) => t.age < t.life);
 }
