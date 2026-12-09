@@ -430,6 +430,166 @@ export function createRenderer(canvas) {
     }
   }
 
+  /**
+   * The bridge over Jembatan's mouth: an arched wooden deck that springs
+   * from the ring's shoulders, four railing posts, a top rail, and one red
+   * paper lantern hanging from the middle of the deck. The arch is wider than it is tall and
+   * runs horizontally — the opposite silhouette to the tower, so the two
+   * ramps read apart without their labels. The ring below stays the open
+   * mouth; nothing here crosses the entrance.
+   */
+  function drawBridgeIcon(mx, my, r, lit) {
+    const top = my - r;
+    const deck = lit ? '#ffb300' : '#d9a441';
+    const wood = lit ? '#a67c2e' : '#6b5312';
+    const edge = lit ? '#ffe082' : 'rgba(255,213,79,0.7)';
+    // A tall arch: its feet land on the ring's shoulders and its peak rises
+    // well clear of the ring, so the shape reads as a bridge, not a handle.
+    const p0 = [mx - 50, top + 35];
+    const pc = [mx, top - 155];
+    const p1 = [mx + 50, top + 35];
+    const at = (t) => {
+      const mt = 1 - t;
+      return [
+        mt * mt * p0[0] + 2 * mt * t * pc[0] + t * t * p1[0],
+        mt * mt * p0[1] + 2 * mt * t * pc[1] + t * t * p1[1],
+      ];
+    };
+    context.save();
+    context.lineJoin = 'round';
+    context.lineCap = 'round';
+    if (lit) {
+      context.shadowColor = PALETTE.gold;
+      context.shadowBlur = 10;
+    }
+    // Deck: an upward arch whose feet land on the ring's shoulders.
+    context.beginPath();
+    context.moveTo(p0[0], p0[1]);
+    context.quadraticCurveTo(pc[0], pc[1], p1[0], p1[1]);
+    context.strokeStyle = wood;
+    context.lineWidth = 8;
+    context.stroke();
+    context.beginPath();
+    context.moveTo(p0[0], p0[1] - 4);
+    context.quadraticCurveTo(pc[0], pc[1] - 4, p1[0], p1[1] - 4);
+    context.strokeStyle = edge;
+    context.lineWidth = 2.5;
+    context.stroke();
+    context.shadowBlur = 0;
+    // Railing posts standing on the deck, and the rail joining their tops.
+    // The middle stays open: the lantern hangs there instead of a post.
+    const tops = [];
+    for (const t of [0.2, 0.35, 0.65, 0.8]) {
+      const [px, py] = at(t);
+      context.beginPath();
+      context.moveTo(px, py);
+      context.lineTo(px, py - 19);
+      context.strokeStyle = deck;
+      context.lineWidth = 4;
+      context.stroke();
+      tops.push([px, py - 19]);
+    }
+    context.beginPath();
+    context.moveTo(tops[0][0], tops[0][1]);
+    context.quadraticCurveTo(mx, 2 * tops[1][1] - (tops[0][1] + tops[3][1]) / 2, tops[3][0], tops[3][1]);
+    context.strokeStyle = deck;
+    context.lineWidth = 4;
+    context.stroke();
+    // One red paper lantern hanging from the middle of the deck, clear of
+    // the ring below it.
+    context.beginPath();
+    context.moveTo(mx, top - 56);
+    context.lineTo(mx, top - 52);
+    context.strokeStyle = lit ? '#ffd54f' : '#8a6d1a';
+    context.lineWidth = 2;
+    context.stroke();
+    context.fillStyle = lit ? '#ff5252' : '#b71c1c';
+    context.beginPath();
+    context.ellipse(mx, top - 38, 9, 11, 0, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = lit ? '#ffd54f' : '#d9a441';
+    context.fillRect(mx - 3, top - 52, 6, 3);
+    context.fillRect(mx - 3, top - 30, 6, 3);
+    context.restore();
+  }
+
+  /**
+   * The tower over Menara's mouth: three stacked tiers that narrow toward
+   * the top — a wide red roof over a gold wall, twice more, smaller each
+   * time — finished with a gold finial orb. Tall and vertical, the mirror
+   * of the bridge's horizontal arch. It crowns the ring without covering it.
+   */
+  function drawTowerIcon(mx, my, r, lit) {
+    const top = my - r;
+    const wall = lit ? '#a67c2e' : '#6b5312';
+    const roof = lit ? '#e53935' : '#9e1b1b';
+    const trim = lit ? '#ffd54f' : '#d9a441';
+    context.save();
+    context.lineJoin = 'round';
+    if (lit) {
+      context.shadowColor = PALETTE.gold;
+      context.shadowBlur = 10;
+    }
+    // Tier 1: widest wall and roof, sitting on the ring's top point.
+    context.fillStyle = wall;
+    context.fillRect(mx - 28, top - 25, 56, 22);
+    context.beginPath();
+    context.moveTo(mx - 50, top - 1);
+    context.lineTo(mx + 50, top - 1);
+    context.lineTo(mx + 32, top - 25);
+    context.lineTo(mx - 32, top - 25);
+    context.closePath();
+    context.fillStyle = roof;
+    context.fill();
+    context.strokeStyle = trim;
+    context.lineWidth = 2;
+    context.stroke();
+    // Tier 2: the same shape, smaller, stacked on tier 1's roof.
+    context.fillStyle = wall;
+    context.fillRect(mx - 16, top - 47, 32, 22);
+    context.beginPath();
+    context.moveTo(mx - 38, top - 25);
+    context.lineTo(mx + 38, top - 25);
+    context.lineTo(mx + 20, top - 47);
+    context.lineTo(mx - 20, top - 47);
+    context.closePath();
+    context.fillStyle = roof;
+    context.fill();
+    context.strokeStyle = trim;
+    context.lineWidth = 2;
+    context.stroke();
+    // Tier 3: the smallest tier, then the finial orb on top.
+    context.fillStyle = wall;
+    context.fillRect(mx - 8, top - 67, 16, 20);
+    context.beginPath();
+    context.moveTo(mx - 24, top - 47);
+    context.lineTo(mx + 24, top - 47);
+    context.lineTo(mx + 12, top - 67);
+    context.lineTo(mx - 12, top - 67);
+    context.closePath();
+    context.fillStyle = roof;
+    context.fill();
+    context.strokeStyle = trim;
+    context.lineWidth = 2;
+    context.stroke();
+    context.shadowBlur = 0;
+    context.beginPath();
+    context.moveTo(mx, top - 67);
+    context.lineTo(mx, top - 83);
+    context.strokeStyle = trim;
+    context.lineWidth = 3;
+    context.stroke();
+    context.fillStyle = lit ? '#fff3c4' : PALETTE.goldBright;
+    context.beginPath();
+    context.arc(mx, top - 89, 5.5, 0, Math.PI * 2);
+    context.fill();
+    // Dark slit windows so the tiers read as a building, not solid blocks.
+    context.fillStyle = '#1a1b4b';
+    context.fillRect(mx - 4, top - 20, 8, 12);
+    context.fillRect(mx - 3, top - 42, 6, 10);
+    context.restore();
+  }
+
   function drawRamps(world) {
     for (const ramp of RAMPS) {
       const lit = world.missions.state.lanterns[ramp.id];
@@ -473,14 +633,11 @@ export function createRenderer(canvas) {
       context.arc(ramp.mouth.x, ramp.mouth.y, ramp.mouth.r, 0, Math.PI * 2);
       context.stroke();
       context.restore();
-      context.save();
-      context.shadowColor = PALETTE.gold;
-      context.shadowBlur = 12;
-      context.fillStyle = lit ? '#fff3c4' : PALETTE.goldBright;
-      context.beginPath();
-      context.arc(ramp.mouth.x, ramp.mouth.y - ramp.mouth.r, 5, 0, Math.PI * 2);
-      context.fill();
-      context.restore();
+      // The mouth's own icon: a bridge over Jembatan's entrance, a tiered
+      // tower over Menara's. The ring stays the open mouth; the icon sits
+      // above it and tells the two ramps apart at a glance.
+      if (ramp.id === 'ramp-jembatan') drawBridgeIcon(ramp.mouth.x, ramp.mouth.y, ramp.mouth.r, lit);
+      else drawTowerIcon(ramp.mouth.x, ramp.mouth.y, ramp.mouth.r, lit);
       text(ramp.name.toUpperCase(), ramp.mouth.x, ramp.mouth.y + ramp.mouth.r + 22, 17, lit ? PALETTE.goldBright : '#e8d27a', 'center', 'bold');
     }
   }
