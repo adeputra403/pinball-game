@@ -1,24 +1,27 @@
-// Lentera Kota — drawing only: the world's state and the current screen in,
-// pixels out. The 1280x720 playfield is scaled to fit the window and
-// centred. The HUD is drawn on the canvas in large type so it stays readable
-// when the screenshot is shrunk to the judge's 768 px contact sheet.
-
-import { FIELD, FONT, FONT_DISPLAY, PALETTE } from './config.js';
+// Drawing only: the world's state and the current screen in, pixels out. The 1280x720
+// playfield is scaled to fit the window and centred, the margin filled with the backdrop
+// colour. The portrait table stands in the middle; the left panel holds score, mission
+// and the 12 lanterns; the right panel holds the controls. Brightness hierarchy, by
+// design: the ball and the flippers are the brightest things on screen, then the ramps,
+// then the decoration — the background stays simple so the table reads at 768 px.
 import {
-  BUMPERS, DRAIN, INLANES, LANES, LANTERNS, ORBIT, OUTLANES, PLUNGER,
-  RAMPS, SLINGSHOTS, TARGETS,
-} from './table.js';
-import { flipperSegment } from './flippers.js';
-import { SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './world.js';
+  BALLS_PER_GAME, DRAIN, FIELD, FONT, FONT_DISPLAY, LANES, MISSIONS, PALETTE, PANEL_LEFT,
+  PANEL_RIGHT, PLUNGER, TABLE, TABLE_CENTRE_X,
+} from './config.js';
 
-export { SCREEN_TITLE, SCREEN_PLAY, SCREEN_PAUSED, SCREEN_OVER };
+export const SCREEN_TITLE = 'title';
+export const SCREEN_PLAY = 'play';
+export const SCREEN_PAUSED = 'paused';
+export const SCREEN_OVER = 'over';
 
-const CONTROL_TEXT = 'Z/← flipper kiri · /→ flipper kanan · tahan Spasi lalu lepas untuk luncurkan · N goyang meja (3× = TILT) · Enter mulai · M suara · P jeda';
+function formatNumber(value) {
+  return Math.floor(value).toLocaleString('en-US');
+}
 
 export function createRenderer(canvas) {
   const context = canvas.getContext('2d');
   const view = { scale: 1, x: 0, y: 0 };
-  const fonts = new Map();
+  const cssView = { scale: 1, ox: 0, oy: 0 };
 
   function resize() {
     const ratio = window.devicePixelRatio || 1;
@@ -29,1089 +32,736 @@ export function createRenderer(canvas) {
     view.scale = Math.min(width / FIELD.width, height / FIELD.height);
     view.x = (width - FIELD.width * view.scale) / 2;
     view.y = (height - FIELD.height * view.scale) / 2;
+    cssView.scale = Math.min(window.innerWidth / FIELD.width, window.innerHeight / FIELD.height);
+    cssView.ox = (window.innerWidth - FIELD.width * cssView.scale) / 2;
+    cssView.oy = (window.innerHeight - FIELD.height * cssView.scale) / 2;
   }
 
-  function text(value, x, y, size, color, align, weight, font) {
-    const family = font ?? FONT;
-    const key = `${weight ?? ''}${size}${font ?? ''}`;
-    if (!fonts.has(key)) fonts.set(key, `${weight ?? ''} ${size}px ${family}`);
-    context.font = fonts.get(key);
+  const fonts = new Map();
+  function font(size, display) {
+    const key = (display ? 'd' : '') + size;
+    if (!fonts.has(key)) fonts.set(key, `${display ? '900 ' : ''}${size}px ${display ? FONT_DISPLAY : FONT}`);
+    return fonts.get(key);
+  }
+
+  function text(value, x, y, size, color, align, display) {
+    context.font = font(size, display);
     context.fillStyle = color;
-    context.textAlign = align ?? 'left';
+    context.textAlign = align || 'left';
     context.textBaseline = 'alphabetic';
     context.fillText(value, x, y);
   }
 
-  /** Display type: heavy rounded face with an orange-to-gold gradient fill. */
-  function displayText(value, x, y, size, align, baseline) {
-    const key = `display${size}`;
-    if (!fonts.has(key)) fonts.set(key, `900 ${size}px ${FONT_DISPLAY}`);
-    context.font = fonts.get(key);
-    context.textAlign = align ?? 'center';
-    context.textBaseline = baseline ?? 'alphabetic';
-    const gradient = context.createLinearGradient(0, y - size, 0, y + size * 0.15);
-    gradient.addColorStop(0, '#ffe082');
-    gradient.addColorStop(0.55, '#ffb300');
-    gradient.addColorStop(1, '#ff8f00');
-    context.save();
-    context.lineWidth = Math.max(3, size / 10);
-    context.strokeStyle = 'rgba(40,16,0,0.85)';
-    context.strokeText(value, x, y);
-    context.fillStyle = gradient;
-    context.fillText(value, x, y);
-    context.restore();
-  }
-
-  function roundRect(x, y, w, h, r) {
+  function roundRect(x, y, width, height, radius) {
     context.beginPath();
-    context.moveTo(x + r, y);
-    context.arcTo(x + w, y, x + w, y + h, r);
-    context.arcTo(x + w, y + h, x, y + h, r);
-    context.arcTo(x, y + h, x, y, r);
-    context.arcTo(x, y, x + w, y, r);
+    context.moveTo(x + radius, y);
+    context.arcTo(x + width, y, x + width, y + height, radius);
+    context.arcTo(x + width, y + height, x, y + height, radius);
+    context.arcTo(x, y + height, x, y, radius);
+    context.arcTo(x, y, x + width, y, radius);
     context.closePath();
   }
 
-  function formatNumber(n) {
-    return n.toLocaleString('id-ID');
-  }
+  // ---- background and table ----
 
-  function drawSkyline() {
-    // Rooftop silhouettes along the top of the table, with tiny lit windows.
-    // Darker than the night-sky gradient above them, so the band reads.
-    context.fillStyle = '#0b0b26';
-    let x = 16;
-    while (x < 1200) {
-      const w = 34 + ((x * 7) % 40);
-      const h = 18 + ((x * 13) % 22);
-      context.fillRect(x, 100, w, h + 4);
-      context.beginPath();
-      context.moveTo(x, 100);
-      context.lineTo(x + w / 2, 100 - h * 0.5);
-      context.lineTo(x + w, 100);
-      context.closePath();
-      context.fill();
-      context.fillStyle = '#ffd54f';
-      context.fillRect(x + 6, 104, 3, 4);
-      context.fillRect(x + w - 10, 108, 3, 4);
-      context.fillRect(x + Math.floor(w / 2) - 1, 112, 3, 4);
-      context.fillStyle = '#0b0b26';
-      x += w + 8;
-    }
-  }
-
-  function drawSkyFireworks(time) {
-    // Three faint starbursts in the top third, twinkling slowly: festival
-    // sky, kept dim so the lanes and ramps stay the brightest things there.
-    const bursts = [[180, 148], [1090, 152], [980, 118]];
-    for (let i = 0; i < bursts.length; i += 1) {
-      const [x, y] = bursts[i];
-      const twinkle = 0.10 + 0.08 * Math.sin(time * 0.9 + i * 2.1);
-      context.save();
-      context.globalAlpha = Math.max(0.05, twinkle);
-      context.strokeStyle = '#ffd54f';
-      context.lineWidth = 1.5;
-      for (let s = 0; s < 8; s += 1) {
-        const angle = (s / 8) * Math.PI * 2 + i;
-        context.beginPath();
-        context.moveTo(x + Math.cos(angle) * 5, y + Math.sin(angle) * 5);
-        context.lineTo(x + Math.cos(angle) * 15, y + Math.sin(angle) * 15);
-        context.stroke();
-      }
-      context.fillStyle = '#ffe082';
-      context.beginPath();
-      context.arc(x, y, 2.5, 0, Math.PI * 2);
-      context.fill();
-      context.restore();
-    }
-  }
-
-  function drawKawung() {
-    // A batik kawung lattice, so faint it only breaks the flat colour: four
-    // petals around a dot, repeated across the table in a staggered grid.
-    context.save();
-    roundRect(8, FIELD.tableTop, FIELD.width - 16, FIELD.tableBottom - FIELD.tableTop, 10);
-    context.clip();
-    context.strokeStyle = 'rgba(255,213,79,0.08)';
-    context.lineWidth = 1.5;
-    const step = 96;
-    let row = 0;
-    for (let gy = FIELD.tableTop + 44; gy < FIELD.tableBottom; gy += step, row += 1) {
-      for (let gx = 48 + (row % 2) * (step / 2); gx < FIELD.width; gx += step) {
-        for (let p = 0; p < 4; p += 1) {
-          const angle = (p * Math.PI) / 2;
-          context.beginPath();
-          context.ellipse(
-            gx + Math.cos(angle) * 14, gy + Math.sin(angle) * 14, 20, 12, angle, 0, Math.PI * 2,
-          );
-          context.stroke();
-        }
-        context.beginPath();
-        context.arc(gx, gy, 4, 0, Math.PI * 2);
-        context.stroke();
-      }
-    }
-    context.restore();
-  }
-
-  function drawRedLantern(x, y, time, phase) {
-    // A small warm-red paper lantern hanging on a string, gently swaying.
-    const sway = Math.sin(time * 0.8 + phase) * 3;
-    context.save();
-    context.strokeStyle = 'rgba(20,12,8,0.7)';
-    context.lineWidth = 1.5;
-    context.beginPath();
-    context.moveTo(x, y - 44);
-    context.lineTo(x + sway, y - 18);
-    context.stroke();
-    context.translate(sway, 0);
-    context.shadowColor = PALETTE.lanternRed;
-    context.shadowBlur = 14;
-    const gradient = context.createRadialGradient(x - 5, y - 7, 2, x, y, 20);
-    gradient.addColorStop(0, '#ff8a80');
-    gradient.addColorStop(0.45, PALETTE.lanternRed);
-    gradient.addColorStop(1, '#8e1410');
+  function drawBackground(state) {
+    const dusk = state.lighting === 'dusk';
+    const gradient = context.createLinearGradient(0, 0, 0, FIELD.height);
+    gradient.addColorStop(0, dusk ? PALETTE.duskSky : '#141736');
+    gradient.addColorStop(1, PALETTE.backdrop);
     context.fillStyle = gradient;
-    context.beginPath();
-    context.ellipse(x, y, 15, 19, 0, 0, Math.PI * 2);
-    context.fill();
-    context.restore();
+    context.fillRect(0, 0, FIELD.width, FIELD.height);
+  }
+
+  function drawTableBase(state) {
+    const dusk = state.lighting === 'dusk';
+    const gradient = context.createLinearGradient(0, TABLE.y, 0, TABLE.y + TABLE.height);
+    gradient.addColorStop(0, dusk ? '#5a3358' : PALETTE.tableTop);
+    gradient.addColorStop(0.55, dusk ? PALETTE.duskTable : '#1e2156');
+    gradient.addColorStop(1, PALETTE.tableBottom);
+    context.fillStyle = gradient;
+    context.fillRect(TABLE.x, TABLE.y, TABLE.width, TABLE.height);
+    // A faint batik kawung pattern, only at the edges and at very low opacity, so the
+    // middle of the table stays clean and the ball stays the brightest thing there.
     context.save();
-    context.strokeStyle = 'rgba(60,8,8,0.45)';
+    context.globalAlpha = 0.05;
+    context.strokeStyle = PALETTE.gold;
     context.lineWidth = 1.5;
-    for (const rx of [6, 11]) {
-      context.beginPath();
-      context.ellipse(x + sway, y, rx, 19, 0, 0, Math.PI * 2);
-      context.stroke();
-    }
-    context.beginPath();
-    context.moveTo(x + sway - 14, y);
-    context.lineTo(x + sway + 14, y);
-    context.stroke();
-    context.fillStyle = '#3a2f10';
-    context.fillRect(x + sway - 5, y - 22, 10, 4);
-    context.fillRect(x + sway - 5, y + 18, 10, 4);
-    context.restore();
-  }
-
-  function drawCenterpiece(time) {
-    // The middle of the table was empty: one big dim paper-lantern moon
-    // with a city silhouette inside it, flanked by two small red lanterns.
-    // Deliberately low-contrast — it kills the emptiness, it is not a target.
-    const cx = 640;
-    const cy = 418;
-    const r = 62;
-    const halo = context.createRadialGradient(cx, cy, r * 0.4, cx, cy, r * 1.9);
-    halo.addColorStop(0, 'rgba(255,179,0,0.13)');
-    halo.addColorStop(1, 'rgba(255,179,0,0)');
-    context.fillStyle = halo;
-    context.beginPath();
-    context.arc(cx, cy, r * 1.9, 0, Math.PI * 2);
-    context.fill();
-    const disc = context.createRadialGradient(cx - 14, cy - 18, 6, cx, cy, r);
-    disc.addColorStop(0, 'rgba(247,232,176,0.32)');
-    disc.addColorStop(0.7, 'rgba(217,164,65,0.20)');
-    disc.addColorStop(1, 'rgba(180,120,40,0.09)');
-    context.fillStyle = disc;
-    context.beginPath();
-    context.arc(cx, cy, r, 0, Math.PI * 2);
-    context.fill();
-    // The lantern's ribs: faint vertical curves across the disc.
-    context.save();
-    context.beginPath();
-    context.arc(cx, cy, r, 0, Math.PI * 2);
-    context.clip();
-    context.strokeStyle = 'rgba(120,70,10,0.18)';
-    context.lineWidth = 1.5;
-    for (const rx of [r * 0.3, r * 0.62, r * 0.88]) {
-      context.beginPath();
-      context.ellipse(cx, cy, rx, r, 0, 0, Math.PI * 2);
-      context.stroke();
-    }
-    // A dark rooftop silhouette along the disc's lower half.
-    context.fillStyle = 'rgba(26,27,75,0.5)';
-    let x = cx - r;
-    while (x < cx + r) {
-      const w = 16 + ((x * 7) % 14);
-      const h = 10 + ((x * 11) % 12);
-      context.fillRect(x, cy + r - h, w, h);
-      context.beginPath();
-      context.moveTo(x, cy + r - h);
-      context.lineTo(x + w / 2, cy + r - h - 7);
-      context.lineTo(x + w, cy + r - h);
-      context.closePath();
-      context.fill();
-      x += w + 4;
-    }
-    context.restore();
-    // Caps and a tassel, top and bottom of the lantern.
-    context.fillStyle = '#3a2f10';
-    context.fillRect(cx - 8, cy - r - 5, 16, 6);
-    context.fillRect(cx - 8, cy + r - 1, 16, 6);
-    context.strokeStyle = '#c62828';
-    context.lineWidth = 2;
-    context.beginPath();
-    context.moveTo(cx, cy + r + 5);
-    context.lineTo(cx, cy + r + 16);
-    context.stroke();
-    context.fillStyle = '#c62828';
-    context.fillRect(cx - 3, cy + r + 16, 6, 9);
-    drawRedLantern(430, 405, time, 0);
-    drawRedLantern(850, 405, time, 1.7);
-  }
-
-  function drawOrbitTrack(time) {
-    // The Sungai loop, a dashed teal ring around the table's edge.
-    context.save();
-    context.strokeStyle = PALETTE.tealBright;
-    context.globalAlpha = 0.75;
-    context.lineWidth = 9;
-    context.setLineDash([16, 10]);
-    context.lineDashOffset = -time * 24;
-    context.beginPath();
-    for (let i = 0; i < ORBIT.path.length; i += 1) {
-      const [px, py] = ORBIT.path[i];
-      if (i === 0) context.moveTo(px, py);
-      else context.lineTo(px, py);
-    }
-    context.stroke();
-    context.restore();
-    // Water shimmer: a finer, paler dashed stroke drifting along the ring.
-    context.save();
-    context.strokeStyle = 'rgba(125,227,240,0.55)';
-    context.lineWidth = 3;
-    context.setLineDash([6, 22]);
-    context.lineDashOffset = -time * 60;
-    context.beginPath();
-    for (let i = 0; i < ORBIT.path.length; i += 1) {
-      const [px, py] = ORBIT.path[i];
-      if (i === 0) context.moveTo(px, py);
-      else context.lineTo(px, py);
-    }
-    context.stroke();
-    context.restore();
-    // The label sits on the far left edge, where floating score text never goes.
-    context.save();
-    context.translate(34, 380);
-    context.rotate(-Math.PI / 2);
-    context.font = `bold 17px ${FONT}`;
-    context.fillStyle = PALETTE.tealBright;
-    context.textAlign = 'center';
-    context.fillText('S U N G A I', 0, 0);
-    context.restore();
-  }
-
-  function drawLanternPosts(time) {
-    // Paper lanterns on posts at the table's edges, warm and visible now:
-    // a dark post, a ribbed lantern with a glow, gold on one side and red
-    // on the other. The right pair sits just left of the plunger wall.
-    const posts = [
-      { x: 26, y: 210, color: PALETTE.goldBright, dark: '#7a5a10' },
-      { x: 26, y: 470, color: PALETTE.lanternRed, dark: '#7a1f1a' },
-      { x: 1196, y: 210, color: PALETTE.lanternRed, dark: '#7a1f1a' },
-      { x: 1196, y: 470, color: PALETTE.goldBright, dark: '#7a5a10' },
-    ];
-    for (let i = 0; i < posts.length; i += 1) {
-      const { x, y, color, dark } = posts[i];
-      const glow = 0.65 + 0.3 * Math.sin(time * 1.4 + i * 1.7);
-      context.strokeStyle = '#2a2118';
-      context.lineWidth = 3;
-      context.beginPath();
-      context.moveTo(x, y - 46);
-      context.lineTo(x, y + 46);
-      context.stroke();
-      context.save();
-      context.globalAlpha = glow;
-      context.shadowColor = color;
-      context.shadowBlur = 16;
-      const gradient = context.createRadialGradient(x - 4, y - 6, 2, x, y, 18);
-      gradient.addColorStop(0, '#ffffff');
-      gradient.addColorStop(0.4, color);
-      gradient.addColorStop(1, dark);
-      context.fillStyle = gradient;
-      context.beginPath();
-      context.ellipse(x, y, 13, 17, 0, 0, Math.PI * 2);
-      context.fill();
-      context.restore();
-      context.save();
-      context.strokeStyle = 'rgba(20,10,5,0.45)';
-      context.lineWidth = 1.5;
-      for (const rx of [5, 9]) {
+    for (let row = 0; row < 9; row += 1) {
+      for (let col = 0; col < 2; col += 1) {
+        const x = TABLE.x + 22 + col * (TABLE.width - 44);
+        const y = 60 + row * 78;
         context.beginPath();
-        context.ellipse(x, y, rx, 17, 0, 0, Math.PI * 2);
+        context.arc(x, y, 13, 0, Math.PI * 2);
+        context.stroke();
+        context.beginPath();
+        context.arc(x, y, 6, 0, Math.PI * 2);
         context.stroke();
       }
+    }
+    context.restore();
+    // Hanging lanterns along both edges of the table: the cluster that fills the middle
+    // without competing with the targets — dim red and gold paper lanterns on strings.
+    drawHangingLanterns(state);
+    // Gold table edge.
+    context.strokeStyle = PALETTE.tableEdge;
+    context.lineWidth = 3;
+    context.strokeRect(TABLE.x, TABLE.y, TABLE.width, TABLE.height);
+  }
+
+  function drawHangingLanterns(state) {
+    const pulse = 0.55 + 0.15 * Math.sin(state.elapsed * 1.4);
+    const spots = [
+      { x: 342, y: 250, r: 12, colour: '#e53935' }, { x: 342, y: 330, r: 9, colour: '#ffb300' },
+      { x: 342, y: 430, r: 11, colour: '#e53935' }, { x: 938, y: 250, r: 12, colour: '#ffb300' },
+      { x: 938, y: 330, r: 9, colour: '#e53935' }, { x: 938, y: 430, r: 11, colour: '#ffb300' },
+    ];
+    for (const spot of spots) {
+      context.save();
+      context.globalAlpha = pulse;
+      context.strokeStyle = '#8d6e63';
+      context.lineWidth = 1;
       context.beginPath();
-      context.moveTo(x - 12, y);
-      context.lineTo(x + 12, y);
+      context.moveTo(spot.x, spot.y - 46);
+      context.lineTo(spot.x, spot.y - spot.r);
       context.stroke();
-      context.fillStyle = '#3a2f10';
-      context.fillRect(x - 4, y - 20, 8, 4);
-      context.fillRect(x - 4, y + 16, 8, 4);
+      context.fillStyle = spot.colour;
+      context.beginPath();
+      context.ellipse(spot.x, spot.y, spot.r, spot.r * 1.25, 0, 0, Math.PI * 2);
+      context.fill();
+      context.fillStyle = 'rgba(255, 213, 79, 0.85)';
+      context.fillRect(spot.x - 1.5, spot.y - spot.r * 1.25, 3, spot.r * 2.5);
       context.restore();
     }
   }
 
-  function drawLanes(world) {
-    for (let i = 0; i < LANES.length; i += 1) {
-      const lane = LANES[i];
-      const lit = world.missions.state.lanterns[lane.id];
+  function drawWalls(state) {
+    context.strokeStyle = PALETTE.wall;
+    context.lineWidth = 4;
+    context.lineCap = 'round';
+    for (const wall of state.table.walls) {
+      // The plunger divider is drawn as a warm rail, not a plain wall.
+      if (wall.ax === PLUNGER.laneLeft && wall.bx === PLUNGER.laneLeft) {
+        context.strokeStyle = '#8d6e63';
+        context.lineWidth = 5;
+      } else {
+        context.strokeStyle = PALETTE.wall;
+        context.lineWidth = 4;
+      }
+      context.beginPath();
+      context.moveTo(wall.ax, wall.ay);
+      context.lineTo(wall.bx, wall.by);
+      context.stroke();
+    }
+  }
+
+  // ---- table elements ----
+
+  function drawLanes(state) {
+    const table = state.table;
+    context.textBaseline = 'middle';
+    for (const lane of table.lanes) {
+      const cx = (lane.x0 + lane.x1) / 2;
+      const lit = lane.lit;
+      context.fillStyle = lit ? 'rgba(255, 193, 7, 0.35)' : 'rgba(255, 255, 255, 0.04)';
+      context.fillRect(lane.x0 + 2, 152, lane.x1 - lane.x0 - 4, 66);
+      // The next unlit lane pulses gently: the player can always see what to aim at.
+      const nextUnlit = !lit && table.lanes.find((item) => !item.lit) === lane;
+      if (nextUnlit) {
+        const pulse = 0.5 + 0.3 * Math.sin(state.elapsed * 4);
+        context.strokeStyle = `rgba(255, 213, 79, ${pulse})`;
+        context.lineWidth = 3;
+        context.strokeRect(lane.x0 + 2, 152, lane.x1 - lane.x0 - 4, 66);
+      }
+      text(lane.letter, cx, 186, 34, lit ? PALETTE.goldBright : '#8a84a8', 'center', true);
+    }
+  }
+
+  function drawBumpers(state) {
+    for (const bumper of state.table.bumpers) {
+      const flash = bumper.flash;
       context.save();
-      if (lit) {
+      if (flash > 0) {
+        context.shadowColor = bumper.colour;
+        context.shadowBlur = 30 * flash;
+      } else if (bumper.lit) {
         context.shadowColor = PALETTE.gold;
-        context.shadowBlur = 12;
+        context.shadowBlur = 14;
       }
-      context.fillStyle = lit ? '#3d2f00' : '#10112e';
-      roundRect(lane.x, lane.y, lane.w, lane.h, 8);
-      context.fill();
-      context.strokeStyle = lit ? PALETTE.goldBright : '#3a3d6e';
-      context.lineWidth = 2;
-      context.stroke();
-      context.restore();
-      // The letter, in the heavy display face. No dot above it: the old lit
-      // dot sat on the letter and made the O read as Ö at small sizes.
-      text(lane.letter, lane.x + lane.w / 2, lane.y + lane.h - 8, 30, lit ? PALETTE.goldBright : '#7a7ea8', 'center', '900', FONT_DISPLAY);
-    }
-  }
-
-  function drawBumpers(world) {
-    for (const bumper of BUMPERS) {
-      const lit = world.missions.state.lanterns[bumper.id];
-      const flash = world.state.flash[bumper.id] ?? 0;
-      const scale = flash > 0 ? 1.15 : 1;
-      context.save();
-      if (lit || flash > 0) {
-        context.shadowColor = bumper.color;
-        context.shadowBlur = 22;
-      }
-      const gradient = context.createRadialGradient(
-        bumper.x - 8, bumper.y - 10, 4, bumper.x, bumper.y, bumper.r * scale,
-      );
-      gradient.addColorStop(0, '#ffffff');
-      gradient.addColorStop(0.35, bumper.color);
-      gradient.addColorStop(1, '#5a1010');
-      context.fillStyle = gradient;
+      context.fillStyle = bumper.lit ? bumper.colour : '#3a3f6e';
       context.beginPath();
-      context.arc(bumper.x, bumper.y, bumper.r * scale, 0, Math.PI * 2);
+      context.arc(bumper.x, bumper.y, bumper.r, 0, Math.PI * 2);
       context.fill();
       context.restore();
-      context.strokeStyle = lit ? PALETTE.goldBright : 'rgba(255,255,255,0.55)';
+      context.strokeStyle = bumper.lit ? PALETTE.goldBright : '#565b8f';
       context.lineWidth = 3;
       context.beginPath();
-      context.arc(bumper.x, bumper.y, bumper.r * scale - 2, 0, Math.PI * 2);
+      context.arc(bumper.x, bumper.y, bumper.r - 2, 0, Math.PI * 2);
       context.stroke();
-      // A small cap so each bumper reads as a lantern, not a plain disc.
-      context.fillStyle = lit ? PALETTE.goldBright : '#c8cbe8';
+      context.fillStyle = bumper.lit ? '#fff8e1' : '#8a84a8';
       context.beginPath();
-      context.arc(bumper.x, bumper.y, 7, 0, Math.PI * 2);
+      context.arc(bumper.x, bumper.y, bumper.r * 0.38, 0, Math.PI * 2);
       context.fill();
     }
   }
 
-  function drawTargets(world) {
-    for (const target of TARGETS) {
-      const lit = world.missions.state.lanterns[target.id];
-      const flash = world.state.flash[target.id] ?? 0;
-      context.fillStyle = lit ? '#3d2f00' : '#23245a';
-      roundRect(target.x, target.y, target.w, target.h, 6);
-      context.fill();
-      context.strokeStyle = lit ? PALETTE.goldBright : '#8b93a3';
-      context.lineWidth = flash > 0 ? 4 : 2;
-      context.stroke();
-      if (lit) {
+  function drawRamps(state) {
+    for (const ramp of state.table.ramps) {
+      const path = ramp.path;
+      const flash = ramp.flash;
+      // Two warm rails with a glow, so a ramp reads as an object, not a line.
+      for (const offset of [-14, 14]) {
         context.save();
-        context.shadowColor = PALETTE.gold;
-        context.shadowBlur = 16;
-        context.fillStyle = PALETTE.goldBright;
-        context.fillRect(target.x + 4, target.y + 4, target.w - 8, 5);
+        context.strokeStyle = flash > 0 ? PALETTE.goldBright : '#b5893c';
+        context.lineWidth = 6;
+        context.shadowColor = '#ffc107';
+        context.shadowBlur = flash > 0 ? 18 : 6;
+        context.beginPath();
+        context.moveTo(path[0].x + offset, path[0].y);
+        context.bezierCurveTo(path[1].x + offset, path[1].y, path[2].x + offset, path[2].y, path[3].x + offset, path[3].y);
+        context.stroke();
         context.restore();
       }
-      text(target.letter, target.x + target.w / 2, target.y + target.h - 16, 28, lit ? PALETTE.goldBright : '#c8cbe8', 'center', '900', FONT_DISPLAY);
-    }
-  }
-
-  /**
-   * The bridge over Jembatan's mouth: an arched wooden deck that springs
-   * from the ring's shoulders, four railing posts, a top rail, and one red
-   * paper lantern hanging from the middle of the deck. The arch is wider than it is tall and
-   * runs horizontally — the opposite silhouette to the tower, so the two
-   * ramps read apart without their labels. The ring below stays the open
-   * mouth; nothing here crosses the entrance.
-   */
-  function drawBridgeIcon(mx, my, r, lit) {
-    const top = my - r;
-    const deck = lit ? '#ffb300' : '#d9a441';
-    const wood = lit ? '#a67c2e' : '#6b5312';
-    const edge = lit ? '#ffe082' : 'rgba(255,213,79,0.7)';
-    // A tall arch: its feet land on the ring's shoulders and its peak rises
-    // well clear of the ring, so the shape reads as a bridge, not a handle.
-    const p0 = [mx - 50, top + 35];
-    const pc = [mx, top - 155];
-    const p1 = [mx + 50, top + 35];
-    const at = (t) => {
-      const mt = 1 - t;
-      return [
-        mt * mt * p0[0] + 2 * mt * t * pc[0] + t * t * p1[0],
-        mt * mt * p0[1] + 2 * mt * t * pc[1] + t * t * p1[1],
-      ];
-    };
-    context.save();
-    context.lineJoin = 'round';
-    context.lineCap = 'round';
-    if (lit) {
-      context.shadowColor = PALETTE.gold;
-      context.shadowBlur = 10;
-    }
-    // Deck: an upward arch whose feet land on the ring's shoulders.
-    context.beginPath();
-    context.moveTo(p0[0], p0[1]);
-    context.quadraticCurveTo(pc[0], pc[1], p1[0], p1[1]);
-    context.strokeStyle = wood;
-    context.lineWidth = 8;
-    context.stroke();
-    context.beginPath();
-    context.moveTo(p0[0], p0[1] - 4);
-    context.quadraticCurveTo(pc[0], pc[1] - 4, p1[0], p1[1] - 4);
-    context.strokeStyle = edge;
-    context.lineWidth = 2.5;
-    context.stroke();
-    context.shadowBlur = 0;
-    // Railing posts standing on the deck, and the rail joining their tops.
-    // The middle stays open: the lantern hangs there instead of a post.
-    const tops = [];
-    for (const t of [0.2, 0.35, 0.65, 0.8]) {
-      const [px, py] = at(t);
-      context.beginPath();
-      context.moveTo(px, py);
-      context.lineTo(px, py - 19);
-      context.strokeStyle = deck;
-      context.lineWidth = 4;
-      context.stroke();
-      tops.push([px, py - 19]);
-    }
-    context.beginPath();
-    context.moveTo(tops[0][0], tops[0][1]);
-    context.quadraticCurveTo(mx, 2 * tops[1][1] - (tops[0][1] + tops[3][1]) / 2, tops[3][0], tops[3][1]);
-    context.strokeStyle = deck;
-    context.lineWidth = 4;
-    context.stroke();
-    // One red paper lantern hanging from the middle of the deck, clear of
-    // the ring below it.
-    context.beginPath();
-    context.moveTo(mx, top - 56);
-    context.lineTo(mx, top - 52);
-    context.strokeStyle = lit ? '#ffd54f' : '#8a6d1a';
-    context.lineWidth = 2;
-    context.stroke();
-    context.fillStyle = lit ? '#ff5252' : '#b71c1c';
-    context.beginPath();
-    context.ellipse(mx, top - 38, 9, 11, 0, 0, Math.PI * 2);
-    context.fill();
-    context.fillStyle = lit ? '#ffd54f' : '#d9a441';
-    context.fillRect(mx - 3, top - 52, 6, 3);
-    context.fillRect(mx - 3, top - 30, 6, 3);
-    context.restore();
-  }
-
-  /**
-   * The tower over Menara's mouth: three stacked tiers that narrow toward
-   * the top — a wide red roof over a gold wall, twice more, smaller each
-   * time — finished with a gold finial orb. Tall and vertical, the mirror
-   * of the bridge's horizontal arch. It crowns the ring without covering it.
-   */
-  function drawTowerIcon(mx, my, r, lit) {
-    const top = my - r;
-    const wall = lit ? '#a67c2e' : '#6b5312';
-    const roof = lit ? '#e53935' : '#9e1b1b';
-    const trim = lit ? '#ffd54f' : '#d9a441';
-    context.save();
-    context.lineJoin = 'round';
-    if (lit) {
-      context.shadowColor = PALETTE.gold;
-      context.shadowBlur = 10;
-    }
-    // Tier 1: widest wall and roof, sitting on the ring's top point.
-    context.fillStyle = wall;
-    context.fillRect(mx - 28, top - 25, 56, 22);
-    context.beginPath();
-    context.moveTo(mx - 50, top - 1);
-    context.lineTo(mx + 50, top - 1);
-    context.lineTo(mx + 32, top - 25);
-    context.lineTo(mx - 32, top - 25);
-    context.closePath();
-    context.fillStyle = roof;
-    context.fill();
-    context.strokeStyle = trim;
-    context.lineWidth = 2;
-    context.stroke();
-    // Tier 2: the same shape, smaller, stacked on tier 1's roof.
-    context.fillStyle = wall;
-    context.fillRect(mx - 16, top - 47, 32, 22);
-    context.beginPath();
-    context.moveTo(mx - 38, top - 25);
-    context.lineTo(mx + 38, top - 25);
-    context.lineTo(mx + 20, top - 47);
-    context.lineTo(mx - 20, top - 47);
-    context.closePath();
-    context.fillStyle = roof;
-    context.fill();
-    context.strokeStyle = trim;
-    context.lineWidth = 2;
-    context.stroke();
-    // Tier 3: the smallest tier, then the finial orb on top.
-    context.fillStyle = wall;
-    context.fillRect(mx - 8, top - 67, 16, 20);
-    context.beginPath();
-    context.moveTo(mx - 24, top - 47);
-    context.lineTo(mx + 24, top - 47);
-    context.lineTo(mx + 12, top - 67);
-    context.lineTo(mx - 12, top - 67);
-    context.closePath();
-    context.fillStyle = roof;
-    context.fill();
-    context.strokeStyle = trim;
-    context.lineWidth = 2;
-    context.stroke();
-    context.shadowBlur = 0;
-    context.beginPath();
-    context.moveTo(mx, top - 67);
-    context.lineTo(mx, top - 83);
-    context.strokeStyle = trim;
-    context.lineWidth = 3;
-    context.stroke();
-    context.fillStyle = lit ? '#fff3c4' : PALETTE.goldBright;
-    context.beginPath();
-    context.arc(mx, top - 89, 5.5, 0, Math.PI * 2);
-    context.fill();
-    // Dark slit windows so the tiers read as a building, not solid blocks.
-    context.fillStyle = '#1a1b4b';
-    context.fillRect(mx - 4, top - 20, 8, 12);
-    context.fillRect(mx - 3, top - 42, 6, 10);
-    context.restore();
-  }
-
-  function drawRamps(world) {
-    for (const ramp of RAMPS) {
-      const lit = world.missions.state.lanterns[ramp.id];
-      const exit = ramp.path[ramp.path.length - 1];
-      // The rail as an object, not a line: a warm wooden body, a golden
-      // mid band and a bright edge, all following the same curve.
-      context.save();
-      context.lineJoin = 'round';
-      context.lineCap = 'round';
-      context.beginPath();
-      for (let i = 0; i < ramp.path.length; i += 1) {
-        const [px, py] = ramp.path[i];
-        if (i === 0) context.moveTo(px, py);
-        else context.lineTo(px, py);
+      // Direction chevrons along the rails.
+      context.fillStyle = flash > 0 ? PALETTE.goldBright : 'rgba(255, 213, 79, 0.6)';
+      for (const t of [0.35, 0.65]) {
+        const u = 1 - t;
+        const x = u * u * u * path[0].x + 3 * u * u * t * path[1].x + 3 * u * t * t * path[2].x + t * t * t * path[3].x;
+        const y = u * u * u * path[0].y + 3 * u * u * t * path[1].y + 3 * u * t * t * path[2].y + t * t * t * path[3].y;
+        context.beginPath();
+        context.moveTo(x, y - 7);
+        context.lineTo(x + 8, y);
+        context.lineTo(x, y + 7);
+        context.closePath();
+        context.fill();
       }
-      context.strokeStyle = lit ? '#7a5a22' : '#4a3413';
-      context.globalAlpha = lit ? 0.95 : 0.7;
-      context.lineWidth = 20;
-      context.stroke();
-      const band = context.createLinearGradient(ramp.mouth.x, ramp.mouth.y, exit[0], exit[1]);
-      band.addColorStop(0, lit ? '#d9a441' : '#8a6d1a');
-      band.addColorStop(1, lit ? '#ffb300' : '#6b5312');
-      context.strokeStyle = band;
-      context.globalAlpha = lit ? 0.95 : 0.75;
-      context.lineWidth = 11;
-      context.stroke();
-      context.strokeStyle = lit ? '#ffe082' : 'rgba(255,213,79,0.6)';
-      context.globalAlpha = lit ? 0.9 : 0.5;
-      context.lineWidth = 3;
-      context.stroke();
+      // The mouth: a glowing gate with its label and its icon.
+      const mouth = ramp.mouth;
+      context.save();
+      context.shadowColor = PALETTE.gold;
+      context.shadowBlur = ramp.hit ? 16 : 8;
+      context.fillStyle = ramp.hit ? PALETTE.gold : '#5d4a1f';
+      context.beginPath();
+      context.arc(mouth.x, mouth.y, mouth.r, 0, Math.PI * 2);
+      context.fill();
       context.restore();
-      // The mouth: a glowing ring the ball enters, with a small lamp on top.
+      context.fillStyle = '#1a1d4b';
+      context.beginPath();
+      context.arc(mouth.x, mouth.y, mouth.r - 9, 0, Math.PI * 2);
+      context.fill();
+      text(ramp.name, mouth.x, mouth.y + 52, 15, ramp.hit ? PALETTE.goldBright : '#c9b98a', 'center', true);
+      if (ramp.id === 'ramp-jembatan') drawBridgeIcon(mouth.x, mouth.y - 2);
+      else if (ramp.id === 'ramp-menara') drawPagodaIcon(mouth.x, mouth.y - 2);
+      else drawTwinRailIcon(mouth.x, mouth.y - 2);
+    }
+  }
+
+  function drawBridgeIcon(x, y) {
+    context.strokeStyle = '#ff8a65';
+    context.lineWidth = 4;
+    context.beginPath();
+    context.arc(x, y + 12, 14, Math.PI, 0);
+    context.stroke();
+    context.fillStyle = '#e53935';
+    context.beginPath();
+    context.arc(x, y - 4, 5, 0, Math.PI * 2);
+    context.fill();
+  }
+
+  function drawPagodaIcon(x, y) {
+    context.fillStyle = '#e53935';
+    context.fillRect(x - 9, y - 8, 18, 5);
+    context.fillRect(x - 12, y - 1, 24, 5);
+    context.fillRect(x - 7, y + 6, 14, 6);
+    context.fillStyle = '#ffc107';
+    context.beginPath();
+    context.moveTo(x, y - 16);
+    context.lineTo(x + 5, y - 8);
+    context.lineTo(x - 5, y - 8);
+    context.closePath();
+    context.fill();
+  }
+
+  function drawTwinRailIcon(x, y) {
+    context.strokeStyle = '#4dd0e1';
+    context.lineWidth = 3;
+    for (const offset of [-6, 6]) {
+      context.beginPath();
+      context.moveTo(x + offset - 8, y + 10);
+      context.quadraticCurveTo(x + offset, y - 12, x + offset + 8, y + 10);
+      context.stroke();
+    }
+  }
+
+  function drawTargets(state) {
+    for (const target of state.table.targets) {
+      const lit = target.lit;
       context.save();
       if (lit) {
         context.shadowColor = PALETTE.gold;
-        context.shadowBlur = 16;
+        context.shadowBlur = 14;
       }
-      context.strokeStyle = lit ? PALETTE.goldBright : '#ffd54f';
-      context.lineWidth = 4;
-      context.beginPath();
-      context.arc(ramp.mouth.x, ramp.mouth.y, ramp.mouth.r, 0, Math.PI * 2);
-      context.stroke();
+      context.fillStyle = lit ? '#ffb300' : '#2c3060';
+      roundRect(target.x - target.w / 2, target.y - target.h / 2, target.w, target.h, 6);
+      context.fill();
       context.restore();
-      // The mouth's own icon: a bridge over Jembatan's entrance, a tiered
-      // tower over Menara's. The ring stays the open mouth; the icon sits
-      // above it and tells the two ramps apart at a glance.
-      if (ramp.id === 'ramp-jembatan') drawBridgeIcon(ramp.mouth.x, ramp.mouth.y, ramp.mouth.r, lit);
-      else drawTowerIcon(ramp.mouth.x, ramp.mouth.y, ramp.mouth.r, lit);
-      text(ramp.name.toUpperCase(), ramp.mouth.x, ramp.mouth.y + ramp.mouth.r + 22, 17, lit ? PALETTE.goldBright : '#e8d27a', 'center', 'bold');
+      context.strokeStyle = lit ? PALETTE.goldBright : '#565b8f';
+      context.lineWidth = 2;
+      roundRect(target.x - target.w / 2, target.y - target.h / 2, target.w, target.h, 6);
+      context.stroke();
+      text(target.letter, target.x, target.y + 11, 26, lit ? '#1a1d4b' : '#c9c4de', 'center', true);
     }
   }
 
-  function drawSlingshots(world) {
-    for (const sling of SLINGSHOTS) {
-      const flash = world.state.flash[sling.id] ?? 0;
+  function drawSlingshots(state) {
+    const faces = [
+      { points: [[455, 540], [560, 580], [455, 610]], flash: state.table.slingshots[0].flash },
+      { points: [[825, 540], [720, 580], [825, 610]], flash: state.table.slingshots[1].flash },
+    ];
+    for (const sling of faces) {
+      context.save();
+      if (sling.flash > 0) {
+        context.shadowColor = '#ff8a65';
+        context.shadowBlur = 18 * sling.flash;
+      }
+      context.fillStyle = '#3d4278';
       context.beginPath();
       context.moveTo(sling.points[0][0], sling.points[0][1]);
       context.lineTo(sling.points[1][0], sling.points[1][1]);
       context.lineTo(sling.points[2][0], sling.points[2][1]);
       context.closePath();
-      context.fillStyle = flash > 0 ? '#5a3a00' : '#23245a';
-      context.fill();
-      context.strokeStyle = PALETTE.gold;
-      context.lineWidth = 2;
-      context.stroke();
-      const cx = (sling.points[0][0] + sling.points[1][0] + sling.points[2][0]) / 3;
-      const cy = (sling.points[0][1] + sling.points[1][1] + sling.points[2][1]) / 3;
-      // A small gold bolt in the middle of the triangle.
-      context.fillStyle = PALETTE.goldBright;
-      context.beginPath();
-      context.moveTo(cx + 2, cy - 9);
-      context.lineTo(cx - 4, cy + 1);
-      context.lineTo(cx, cy + 1);
-      context.lineTo(cx - 2, cy + 9);
-      context.lineTo(cx + 4, cy - 1);
-      context.lineTo(cx, cy - 1);
-      context.closePath();
-      context.fill();
-    }
-  }
-
-  function drawInOutLanes(world) {
-    for (const lane of INLANES) {
-      const side = lane.id.includes('left') ? 'left' : 'right';
-      const lit = side === 'left' ? world.missions.state.inlaneLeft : world.missions.state.inlaneRight;
-      context.fillStyle = '#10112e';
-      roundRect(lane.x, lane.y, lane.w, lane.h, 6);
-      context.fill();
-      context.strokeStyle = '#3a3d6e';
-      context.lineWidth = 2;
-      context.stroke();
-      context.save();
-      if (lit) {
-        context.shadowColor = PALETTE.gold;
-        context.shadowBlur = 12;
-      }
-      context.fillStyle = lit ? PALETTE.goldBright : '#4a4a58';
-      context.beginPath();
-      context.arc(lane.x + lane.w / 2, lane.y + 12, 7, 0, Math.PI * 2);
       context.fill();
       context.restore();
-      // A small up-arrow under the lamp: the inlane returns the ball.
-      context.fillStyle = lit ? PALETTE.goldBright : '#6a6e8a';
+      context.strokeStyle = '#ff8a65';
+      context.lineWidth = 3;
       context.beginPath();
-      context.moveTo(lane.x + lane.w / 2, lane.y + 32);
-      context.lineTo(lane.x + lane.w / 2 - 7, lane.y + 44);
-      context.lineTo(lane.x + lane.w / 2 + 7, lane.y + 44);
-      context.closePath();
-      context.fill();
-      text('INLANE', lane.x + lane.w / 2, lane.y + lane.h - 8, 12, '#b9bce8', 'center', 'bold');
-    }
-    for (const lane of OUTLANES) {
-      context.fillStyle = '#10112e';
-      roundRect(lane.x, lane.y, lane.w, Math.min(lane.h, 90), 6);
-      context.fill();
-      // A small down-arrow: the outlane drops the ball toward the drain.
-      context.fillStyle = '#b04a4a';
-      context.beginPath();
-      context.moveTo(lane.x + lane.w / 2, lane.y + 52);
-      context.lineTo(lane.x + lane.w / 2 - 7, lane.y + 40);
-      context.lineTo(lane.x + lane.w / 2 + 7, lane.y + 40);
-      context.closePath();
-      context.fill();
-      text('OUT', lane.x + lane.w / 2, lane.y + 78, 12, '#8b93a3', 'center', 'bold');
+      context.moveTo(sling.points[0][0], sling.points[0][1]);
+      context.lineTo(sling.points[1][0], sling.points[1][1]);
+      context.stroke();
     }
   }
 
-  function drawPlunger(world) {
-    // The lane, the power bar with its gold skill zone, and the top rail.
-    context.fillStyle = '#10112e';
-    context.fillRect(PLUNGER.lane.x, PLUNGER.lane.y, PLUNGER.lane.w, PLUNGER.lane.h);
-    context.strokeStyle = '#3a3d6e';
+  function drawSideLanes(state) {
+    for (const lane of state.table.inlanes) {
+      const cx = (lane.x0 + lane.x1) / 2;
+      context.fillStyle = lane.lit ? 'rgba(102, 187, 106, 0.55)' : 'rgba(255, 255, 255, 0.05)';
+      context.fillRect(lane.x0, lane.y0, lane.x1 - lane.x0, lane.y1 - lane.y0);
+      text('IN', cx, lane.y0 + 34, 13, lane.lit ? PALETTE.green : '#8a84a8', 'center', true);
+    }
+    for (const lane of state.table.outlanes) {
+      const cx = (lane.x0 + lane.x1) / 2;
+      context.fillStyle = 'rgba(229, 57, 53, 0.12)';
+      context.fillRect(lane.x0, lane.y0, lane.x1 - lane.x0, lane.y1 - lane.y0);
+      text('OUT', cx, lane.y0 + 34, 13, '#b06a68', 'center', true);
+    }
+  }
+
+  function drawFlippers(state) {
+    for (const side of ['left', 'right']) {
+      const flipper = state.flippers[side];
+      const pivot = flipper.pivot;
+      const direction = flipper.outward < 0 ? Math.PI - flipper.angle : flipper.angle;
+      const tipX = pivot.x + Math.cos(direction) * 95;
+      const tipY = pivot.y + Math.sin(direction) * 95;
+      context.save();
+      context.shadowColor = '#ff6d00';
+      context.shadowBlur = 16;
+      context.strokeStyle = PALETTE.flipper;
+      context.lineWidth = 15;
+      context.lineCap = 'round';
+      context.beginPath();
+      context.moveTo(pivot.x, pivot.y);
+      context.lineTo(tipX, tipY);
+      context.stroke();
+      context.restore();
+      context.strokeStyle = PALETTE.flipperTip;
+      context.lineWidth = 4;
+      context.beginPath();
+      context.moveTo(tipX - Math.cos(direction) * 12, tipY - Math.sin(direction) * 12);
+      context.lineTo(tipX, tipY);
+      context.stroke();
+      context.fillStyle = '#37474f';
+      context.beginPath();
+      context.arc(pivot.x, pivot.y, 8, 0, Math.PI * 2);
+      context.fill();
+    }
+  }
+
+  function drawDrain(state) {
+    // The drain is a labelled gap between the flippers, fully inside the canvas.
+    context.fillStyle = '#05060f';
+    context.fillRect(DRAIN.x0, DRAIN.y - 6, DRAIN.x1 - DRAIN.x0, 18);
+    text('DRAIN', TABLE_CENTRE_X, DRAIN.y + 8, 15, '#ff8a80', 'center', true);
+    if (state.ballSaveTimer > 0) {
+      const pulse = 0.6 + 0.4 * Math.sin(state.elapsed * 6);
+      text('BALL SAVE ' + Math.ceil(state.ballSaveTimer) + 's', TABLE_CENTRE_X, DRAIN.y - 16, 14, `rgba(102, 187, 106, ${pulse})`, 'center', true);
+    }
+  }
+
+  function drawPlunger(state) {
+    // The launch lane, its power meter and the skill-shot window.
+    context.fillStyle = 'rgba(255, 255, 255, 0.05)';
+    context.fillRect(PLUNGER.laneLeft, 60, PLUNGER.laneRight - PLUNGER.laneLeft, 640);
+    context.strokeStyle = '#8d6e63';
     context.lineWidth = 2;
-    context.strokeRect(PLUNGER.lane.x, PLUNGER.lane.y, PLUNGER.lane.w, PLUNGER.lane.h);
-    // The top rail a launched ball rolls along into the lanes.
-    context.strokeStyle = PALETTE.gold;
-    context.lineWidth = 3;
     context.beginPath();
-    context.moveTo(PLUNGER.rail.x, PLUNGER.rail.y);
-    context.lineTo(PLUNGER.lane.x, PLUNGER.rail.y);
+    context.moveTo(PLUNGER.laneLeft, 60);
+    context.lineTo(PLUNGER.laneLeft, 700);
     context.stroke();
-    // Power bar: fills as the player holds Space; the gold band is the skill shot.
-    const barX = PLUNGER.lane.x + 8;
-    const barW = 12;
-    const barTop = 180;
-    const barH = 380;
-    context.fillStyle = '#23245a';
-    context.fillRect(barX, barTop, barW, barH);
-    const goldTop = barTop + barH * (1 - 0.8);
-    const goldH = barH * 0.2;
-    context.fillStyle = '#8a6d1a';
-    context.fillRect(barX, goldTop, barW, goldH);
-    if (world.state.plungerBall) {
-      const power = world.state.plungerPower;
-      const fillH = barH * power;
-      const gradient = context.createLinearGradient(0, barTop + barH, 0, barTop);
-      gradient.addColorStop(0, '#69f0ae');
+    text('SKILL', 942, 120, 12, '#c9b98a', 'center', true);
+    text('SHOT', 942, 136, 12, '#c9b98a', 'center', true);
+    const power = state.plungerPower;
+    if (state.phase === 'launch' || power > 0) {
+      const barX = 926;
+      const barTop = 640;
+      const barHeight = 220;
+      context.fillStyle = '#22254a';
+      context.fillRect(barX, barTop - barHeight, 32, barHeight);
+      const fillHeight = barHeight * power;
+      const gradient = context.createLinearGradient(0, barTop, 0, barTop - barHeight);
+      gradient.addColorStop(0, '#66bb6a');
       gradient.addColorStop(0.6, '#ffc107');
       gradient.addColorStop(1, '#e53935');
       context.fillStyle = gradient;
-      context.fillRect(barX, barTop + barH - fillH, barW, fillH);
-    }
-    text('SKILL', PLUNGER.lane.x + PLUNGER.lane.w / 2, goldTop - 8, 12, PALETTE.goldBright, 'center', 'bold');
-    text('PLUNGER', PLUNGER.lane.x + PLUNGER.lane.w / 2, 660, 11, '#8b93a3', 'center', 'bold');
-  }
-
-  function drawFlippers(world) {
-    for (const side of ['left', 'right']) {
-      const flipper = world.flippers[side];
-      const seg = flipperSegment(flipper);
-      context.save();
-      context.lineCap = 'round';
-      context.strokeStyle = PALETTE.flipper;
-      context.lineWidth = 22;
-      context.beginPath();
-      context.moveTo(seg.x1, seg.y1);
-      context.lineTo(seg.x2, seg.y2);
-      context.stroke();
-      context.strokeStyle = PALETTE.flipperTip;
-      context.lineWidth = 6;
-      context.beginPath();
-      context.moveTo(seg.x2 - Math.cos(flipper.angle) * 16, seg.y2 - Math.sin(flipper.angle) * 16);
-      context.lineTo(seg.x2, seg.y2);
-      context.stroke();
-      context.restore();
+      context.fillRect(barX, barTop - fillHeight, 32, fillHeight);
+      // The gold skill window on the meter.
+      context.fillStyle = 'rgba(255, 213, 79, 0.9)';
+      context.fillRect(barX - 3, barTop - barHeight * 0.78, 38, 4);
+      context.fillRect(barX - 3, barTop - barHeight * 0.6, 38, 4);
     }
   }
 
-  function drawBall(world) {
-    // Drawn a quarter larger than the physics radius, with a stronger glow
-    // and trail: the ball must be found in a second at 768 px. The physics
-    // radius itself is untouched, so the game plays exactly as before.
-    const scale = 1.25;
-    for (const ball of world.state.balls) {
-      const drawR = ball.r * scale;
-      // The motion trail: fading gold circles behind the ball.
-      for (let i = 0; i < ball.trail.length; i += 1) {
-        const point = ball.trail[i];
-        context.globalAlpha = (i / ball.trail.length) * 0.55;
-        context.fillStyle = PALETTE.goldBright;
+  function drawBalls(state) {
+    for (const ball of state.balls) {
+      if (!ball.active) continue;
+      // The trail: fading gold dots behind the ball.
+      for (let index = 0; index < ball.trail.length; index += 1) {
+        const point = ball.trail[index];
+        const alpha = (index / ball.trail.length) * 0.35;
+        context.fillStyle = `rgba(255, 202, 40, ${alpha})`;
         context.beginPath();
-        context.arc(point.x, point.y, drawR * (0.4 + 0.5 * (i / ball.trail.length)), 0, Math.PI * 2);
+        context.arc(point.x, point.y, 5 + index, 0, Math.PI * 2);
         context.fill();
       }
-      context.globalAlpha = 1;
       context.save();
-      context.shadowColor = PALETTE.gold;
-      context.shadowBlur = 30;
-      const gradient = context.createRadialGradient(ball.x - 6, ball.y - 7, 2, ball.x, ball.y, drawR);
-      gradient.addColorStop(0, '#ffffff');
-      gradient.addColorStop(0.55, PALETTE.ball);
-      gradient.addColorStop(1, '#e8a93c');
-      context.fillStyle = gradient;
-      context.beginPath();
-      context.arc(ball.x, ball.y, drawR, 0, Math.PI * 2);
-      context.fill();
-      context.restore();
-    }
-    if (world.state.plungerBall) {
-      const ball = world.state.plungerBall;
-      context.save();
-      context.shadowColor = PALETTE.gold;
+      context.shadowColor = PALETTE.ballGlow;
       context.shadowBlur = 22;
       context.fillStyle = PALETTE.ball;
       context.beginPath();
-      context.arc(ball.x, ball.y, ball.r * scale, 0, Math.PI * 2);
+      context.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
       context.fill();
       context.restore();
-    }
-  }
-
-  function drawHud(world) {
-    const missions = world.missions;
-    const st = world.state;
-    // Row 1: score, balls, multiplier + jackpot.
-    text('SKOR', 20, 18, 13, PALETTE.textDim, 'left', 'bold');
-    text(formatNumber(st.score), 20, 42, 32, PALETTE.text, 'left', 'bold');
-    // Balls in the middle: filled dots for the balls still to play.
-    const ballsTotal = Math.max(st.ballsLeft, st.balls.length);
-    const dotSize = 9;
-    const gap = 26;
-    const startX = 640 - ((ballsTotal - 1) * gap) / 2;
-    text('BOLA', 640, 18, 13, PALETTE.textDim, 'center', 'bold');
-    for (let i = 0; i < ballsTotal; i += 1) {
-      const x = startX + i * gap;
-      context.save();
-      if (i < st.ballsLeft) {
-        context.shadowColor = PALETTE.gold;
-        context.shadowBlur = 8;
-        context.fillStyle = PALETTE.goldBright;
-      } else {
-        context.fillStyle = '#3a3d6e';
-      }
+      context.fillStyle = 'rgba(255, 255, 255, 0.9)';
       context.beginPath();
-      context.arc(x, 34, dotSize, 0, Math.PI * 2);
+      context.arc(ball.x - 4, ball.y - 4, 4, 0, Math.PI * 2);
       context.fill();
-      context.restore();
     }
-    if (st.ballsLeft === 1 && st.screen === SCREEN_PLAY) {
-      const blink = Math.floor(st.time * 2) % 2 === 0;
-      if (blink) text('BOLA TERAKHIR', 640, 62, 13, PALETTE.danger, 'center', 'bold');
-    }
-    text(`JACKPOT ${formatNumber(missions.jackpotValue())}`, 1260, 18, 14, PALETTE.textDim, 'right', 'bold');
-    const mult = missions.multiplier();
-    text(`×${mult}`, 1260, 44, 30, mult >= 5 ? '#ff5252' : mult >= 3 ? PALETTE.flipper : PALETTE.goldBright, 'right', 'bold');
-
-    // Row 2: mission strip, DMD, lantern icons, progress emblem.
-    const progress = missions.missionProgress();
-    text(progress.text, 20, 78, 19, PALETTE.text, 'left', 'bold');
-    // The DMD: a dark dot-matrix bar with the active mission in amber.
-    context.fillStyle = PALETTE.dmd;
-    roundRect(400, 48, 480, 40, 6);
-    context.fill();
-    context.strokeStyle = '#3a3d6e';
-    context.lineWidth = 2;
-    context.stroke();
-    context.save();
-    context.shadowColor = PALETTE.dmdText;
-    context.shadowBlur = 8;
-    text(missions.dmdText(), 640, 76, 21, PALETTE.dmdText, 'center', 'bold');
-    context.restore();
-    // The twelve lantern icons.
-    for (let i = 0; i < LANTERNS.length; i += 1) {
-      const lit = missions.state.lanterns[LANTERNS[i].id];
-      const x = 906 + i * 20;
-      const y = 60;
-      context.save();
-      if (lit) {
-        context.shadowColor = PALETTE.gold;
-        context.shadowBlur = 8;
-      }
-      context.fillStyle = lit ? PALETTE.goldBright : PALETTE.lanternOff;
-      roundRect(x, y, 12, 16, 3);
-      context.fill();
-      context.restore();
-      context.fillStyle = lit ? '#3d2f00' : '#2c2c40';
-      context.fillRect(x + 2, y - 3, 8, 3);
-    }
-    // The progress emblem: a circle in three segments, one per mission.
-    const ex = 1206;
-    const ey = 68;
-    const er = 17;
-    context.fillStyle = '#10112e';
-    context.beginPath();
-    context.arc(ex, ey, er, 0, Math.PI * 2);
-    context.fill();
-    context.strokeStyle = PALETTE.gold;
-    context.lineWidth = 2;
-    context.stroke();
-    for (let m = 0; m < 3; m += 1) {
-      const start = -Math.PI / 2 + (m * Math.PI * 2) / 3;
-      let fraction = 0;
-      if (m < missions.state.mission) fraction = 1;
-      else if (m === missions.state.mission) fraction = progress.done / progress.need;
-      if (fraction > 0) {
-        context.fillStyle = PALETTE.goldBright;
-        context.beginPath();
-        context.moveTo(ex, ey);
-        context.arc(ex, ey, er - 3, start, start + (Math.PI * 2 / 3) * fraction);
-        context.closePath();
-        context.fill();
-      }
-    }
-    context.fillStyle = PALETTE.text;
-    context.beginPath();
-    context.arc(ex, ey, 4, 0, Math.PI * 2);
-    context.fill();
   }
 
-  function drawBanner(world) {
-    const banner = world.missions.activeBanner();
+  function drawParticles(state) {
+    const particles = state.particles;
+    for (const spark of particles.sparks) {
+      if (!spark.active) continue;
+      context.globalAlpha = Math.max(0, spark.life / spark.maxLife);
+      context.fillStyle = spark.colour;
+      context.beginPath();
+      context.arc(spark.x, spark.y, spark.size, 0, Math.PI * 2);
+      context.fill();
+    }
+    context.globalAlpha = 1;
+    for (const piece of particles.confetti) {
+      if (!piece.active) continue;
+      context.globalAlpha = Math.min(1, piece.life);
+      context.fillStyle = piece.colour;
+      context.fillRect(piece.x - piece.size / 2, piece.y - piece.size / 2, piece.size, piece.size * 0.6);
+    }
+    context.globalAlpha = 1;
+    for (const item of particles.texts) {
+      if (!item.active) continue;
+      context.globalAlpha = Math.min(1, item.life);
+      context.font = font(item.size, true);
+      context.fillStyle = item.colour;
+      context.textAlign = 'center';
+      context.textBaseline = 'alphabetic';
+      context.fillText(item.value, item.x, item.y);
+    }
+    context.globalAlpha = 1;
+  }
+
+  function drawBanner(state) {
+    const banner = state.banner;
     if (!banner) return;
+    const alpha = Math.min(1, banner.timer);
     context.save();
-    // The banner sits in the empty middle of the table (y 385), clear of the
-    // L-E-N targets above it — in v2 it covered their letters.
-    context.font = `900 36px ${FONT_DISPLAY}`;
-    const width = context.measureText(banner.text).width + 64;
-    const x = (FIELD.width - width) / 2;
-    const y = 385;
-    context.fillStyle = 'rgba(13,14,42,0.88)';
-    roundRect(x, y, width, 64, 10);
+    context.globalAlpha = alpha;
+    const width = 520;
+    const x = TABLE_CENTRE_X - width / 2;
+    const y = 52;
+    context.fillStyle = 'rgba(26, 20, 8, 0.92)';
+    roundRect(x, y, width, 58, 10);
     context.fill();
     context.strokeStyle = PALETTE.gold;
-    context.lineWidth = 3;
+    context.lineWidth = 2;
+    roundRect(x, y, width, 58, 10);
     context.stroke();
-    displayText(banner.text, FIELD.width / 2, y + 33, 36, 'center', 'middle');
+    text(banner.text, TABLE_CENTRE_X, y + 27, 26, PALETTE.goldBright, 'center', true);
+    if (banner.sub) text(banner.sub, TABLE_CENTRE_X, y + 48, 16, '#e8e4d8', 'center');
     context.restore();
   }
 
-  function drawControlStrip() {
-    // A solid apron bar, painted after the table: at rest the flipper tips
-    // dip to y 700 and their orange bodies broke the letterforms of the
-    // middle words ("Luncurkan", "Nudge"). On the bar the text sits on a
-    // clean dark field and the flipper tips end at the apron line, as on a
-    // real table; the DRAIN label above the bar stays visible.
-    context.fillStyle = PALETTE.dmd;
-    context.fillRect(0, 686, FIELD.width, FIELD.height - 686);
-    context.strokeStyle = '#2c2e6b';
-    context.lineWidth = 1;
-    context.beginPath();
-    context.moveTo(0, 686.5);
-    context.lineTo(FIELD.width, 686.5);
-    context.stroke();
-    text(CONTROL_TEXT, FIELD.width / 2, 708, 15, PALETTE.text, 'center', 'bold');
-  }
+  // ---- side panels ----
 
-  function drawPanel(title, lines, prompt, accent, width) {
-    const panelWidth = width ?? 620;
-    const height = 150 + lines.length * 32;
-    const x = (FIELD.width - panelWidth) / 2;
-    const y = (FIELD.height - height) / 2;
-    context.fillStyle = 'rgba(13,14,42,0.92)';
-    roundRect(x, y, panelWidth, height, 12);
-    context.fill();
-    context.strokeStyle = accent ?? PALETTE.gold;
-    context.lineWidth = 3;
-    context.stroke();
-    displayText(title, FIELD.width / 2, y + 62, 44, 'center');
-    for (let i = 0; i < lines.length; i += 1) {
-      text(lines[i], FIELD.width / 2, y + 112 + i * 32, 19, PALETTE.text, 'center');
+  function drawLanternRow(state, x, y) {
+    const missions = state.missions;
+    const lit = missions.litLanterns();
+    for (let index = 0; index < 12; index += 1) {
+      const lx = x + (index % 6) * 44;
+      const ly = y + Math.floor(index / 6) * 40;
+      const isLit = index < lit;
+      context.save();
+      if (isLit) {
+        context.shadowColor = PALETTE.gold;
+        context.shadowBlur = 12;
+      }
+      context.fillStyle = isLit ? '#ffb300' : '#3a3f6e';
+      context.beginPath();
+      context.ellipse(lx, ly, 13, 16, 0, 0, Math.PI * 2);
+      context.fill();
+      context.restore();
+      context.fillStyle = isLit ? '#fff8e1' : '#565b8f';
+      context.fillRect(lx - 1.5, ly - 16, 3, 32);
     }
-    if (prompt) text(prompt, FIELD.width / 2, y + height - 30, 20, PALETTE.goldBright, 'center', 'bold');
   }
 
-  function drawTitle(world) {
-    // The table behind, dimmed, then the title panel with the premise.
-    context.fillStyle = 'rgba(13,14,42,0.55)';
-    context.fillRect(0, FIELD.tableTop, FIELD.width, FIELD.tableBottom - FIELD.tableTop);
+  function drawLeftPanel(state, best) {
+    const missions = state.missions;
+    const progress = missions.missionProgress();
+    const mission = MISSIONS[missions.state.missionIndex];
+    context.fillStyle = PALETTE.panel;
+    context.fillRect(PANEL_LEFT.x, 0, PANEL_LEFT.width, FIELD.height);
+    context.fillStyle = PALETTE.panelEdge;
+    context.fillRect(PANEL_LEFT.width - 2, 0, 2, FIELD.height);
+
+    text('LENTERA KOTA', 24, 44, 26, PALETTE.goldBright, 'left', true);
+    text('Festival lentera malam', 24, 68, 14, PALETTE.muted, 'left');
+
+    text('SKOR', 24, 116, 15, PALETTE.muted, 'left', true);
+    text(formatNumber(missions.state.score), 24, 158, 44, PALETTE.text, 'left', true);
+    text('TERBAIK  ' + formatNumber(best), 24, 184, 15, PALETTE.muted, 'left');
+
+    // Mission box.
+    context.fillStyle = '#10122e';
+    roundRect(16, 204, 264, 108, 10);
+    context.fill();
+    context.strokeStyle = PALETTE.panelEdge;
+    context.lineWidth = 1;
+    roundRect(16, 204, 264, 108, 10);
+    context.stroke();
+    text('MISI ' + mission.id + ' — ' + mission.name, 28, 232, 16, PALETTE.goldBright, 'left', true);
+    text(mission.goal, 28, 256, 14, PALETTE.panelText, 'left');
+    text(progress.done + ' / ' + progress.total, 28, 286, 26, PALETTE.text, 'left', true);
+    context.fillStyle = '#2c3060';
+    context.fillRect(28, 296, 240, 8);
+    context.fillStyle = PALETTE.gold;
+    context.fillRect(28, 296, 240 * (progress.done / progress.total), 8);
+
+    text('LENTERA  ' + missions.litLanterns() + ' / 12', 24, 352, 15, PALETTE.muted, 'left', true);
+    drawLanternRow(state, 40, 376);
+
+    text('JACKPOT', 24, 452, 15, PALETTE.muted, 'left', true);
+    text(formatNumber(missions.state.jackpot), 24, 490, 32, PALETTE.goldBright, 'left', true);
+    text('siklus ' + missions.state.jackpotCycle + '  ·  +25.000 tiap siklus', 24, 514, 13, PALETTE.muted, 'left');
+
+    const multiplier = missions.effectiveMultiplier();
+    text('PENGALI', 24, 556, 15, PALETTE.muted, 'left', true);
+    text('×' + multiplier, 24, 594, 32, multiplier > 1 ? PALETTE.goldBright : PALETTE.panelText, 'left', true);
+
+    text('BOLA', 24, 636, 15, PALETTE.muted, 'left', true);
+    for (let index = 0; index < BALLS_PER_GAME; index += 1) {
+      context.fillStyle = index < state.ballsLeft ? PALETTE.ball : '#3a3f6e';
+      context.beginPath();
+      context.arc(36 + index * 34, 656, 11, 0, Math.PI * 2);
+      context.fill();
+    }
+    if (state.ballSaveTimer > 0) {
+      text('BALL SAVE AKTIF', 150, 662, 14, PALETTE.green, 'left', true);
+    }
+
+    // The DMD line: the last thing that happened, in plain words.
+    text('—', 24, 700, 14, PALETTE.muted, 'left');
+    const dmd = state.dmd.length > 34 ? state.dmd.slice(0, 34) + '…' : state.dmd;
+    text(dmd, 24, 700, 14, PALETTE.panelText, 'left');
+  }
+
+  function drawRightPanel(state) {
+    const missions = state.missions;
+    context.fillStyle = PALETTE.panel;
+    context.fillRect(PANEL_RIGHT.x, 0, PANEL_RIGHT.width, FIELD.height);
+    context.fillStyle = PALETTE.panelEdge;
+    context.fillRect(PANEL_RIGHT.x, 0, 2, FIELD.height);
+
+    text('KONTROL', 1008, 44, 22, PALETTE.goldBright, 'left', true);
+    const controls = [
+      ['Z / ←', 'flipper kiri'],
+      ['/ / →', 'flipper kanan'],
+      ['Spasi tahan', 'lalu lepas: luncurkan'],
+      ['N', 'goyang meja (3× = TILT)'],
+      ['Enter', 'mulai / main lagi'],
+      ['M', 'suara nyala / mati'],
+      ['P', 'jeda'],
+    ];
+    let y = 84;
+    for (const [key, label] of controls) {
+      text(key, 1008, y, 16, PALETTE.text, 'left', true);
+      text(label, 1120, y, 14, PALETTE.muted, 'left');
+      y += 30;
+    }
+
+    text('MISI BERANTAI', 1008, 320, 16, PALETTE.goldBright, 'left', true);
+    let missionY = 350;
+    for (let index = 0; index < MISSIONS.length; index += 1) {
+      const item = MISSIONS[index];
+      const done = index < missions.state.missionIndex;
+      const current = index === missions.state.missionIndex;
+      text(done ? '✓' : (current ? '›' : '·'), 1008, missionY, 18, done ? PALETTE.green : PALETTE.panelText, 'left', true);
+      text('M' + item.id + ' ' + item.name, 1032, missionY, 15, current ? PALETTE.text : PALETTE.muted, 'left', true);
+      text(item.goal + '  (+' + formatNumber(item.reward) + ')', 1032, missionY + 18, 12, PALETTE.muted, 'left');
+      missionY += 48;
+    }
+    text('M3 membuka FESTIVAL AGUNG:', 1008, missionY + 6, 13, PALETTE.muted, 'left');
+    text('jackpot + multiball 3 bola.', 1008, missionY + 24, 13, PALETTE.muted, 'left');
+
+    text('CARA MAIN', 1008, 560, 16, PALETTE.goldBright, 'left', true);
+    const tips = [
+      'Nyalakan 12 lentera sebelum',
+      'bola terakhir jatuh ke drain.',
+      'Ramp Jembatan, Menara dan',
+      'Sungai masing-masing +1.000.',
+      'Dua inlane menyala = extra ball.',
+    ];
+    let tipY = 588;
+    for (const tip of tips) {
+      text(tip, 1008, tipY, 13, PALETTE.muted, 'left');
+      tipY += 20;
+    }
+  }
+
+  // ---- screens ----
+
+  function drawTitlePanel(state, best) {
+    context.fillStyle = 'rgba(5, 6, 15, 0.72)';
+    context.fillRect(TABLE.x, TABLE.y, TABLE.width, TABLE.height);
+    const panelX = TABLE.x + 66;
+    const panelY = 150;
+    context.fillStyle = 'rgba(23, 26, 56, 0.96)';
+    roundRect(panelX, panelY, 540, 400, 14);
+    context.fill();
+    context.strokeStyle = PALETTE.gold;
+    context.lineWidth = 2;
+    roundRect(panelX, panelY, 540, 400, 14);
+    context.stroke();
+    text('LENTERA KOTA', TABLE_CENTRE_X, panelY + 74, 52, PALETTE.goldBright, 'center', true);
+    text('Lentera kota padam satu per satu — nyalakan kembali', TABLE_CENTRE_X, panelY + 116, 17, PALETTE.panelText, 'center');
+    text('12 lentera sebelum bola terakhir jatuh ke drain,', TABLE_CENTRE_X, panelY + 140, 17, PALETTE.panelText, 'center');
+    text('dan menangkan jackpot festival.', TABLE_CENTRE_X, panelY + 164, 17, PALETTE.panelText, 'center');
     const lines = [
-      'Lentera kota padam satu per satu — nyalakan kembali 12 lentera',
-      'sebelum bola terakhir jatuh ke drain, dan menangkan jackpot festival.',
-      '',
       'MISI 1 — GERBANG KOTA: nyalakan KOTA + LEN  (+5.000, ×2)',
       'MISI 2 — ARAK-ARAKAN: lewati 3 ramp  (+15.000, ×3)',
-      'MISI 3 — SERIBU LENTERA: 12 lentera → FESTIVAL AGUNG (JACKPOT 50.000 + 3 BOLA)',
-      '',
-      'Z/← flipper kiri  ·  /→ flipper kanan  ·  tahan Spasi lalu lepas untuk luncurkan',
-      'N goyang meja (3× = TILT)  ·  Enter mulai  ·  M suara  ·  P jeda',
+      'MISI 3 — SERIBU LENTERA: 12 lentera  (JACKPOT + MULTIBALL)',
     ];
-    // Wide panel (840): the MISI 3 line and the premise ran past the old 620
-    // edge and touched the border.
-    drawPanel('LENTERA KOTA', lines, '▶  MULAI  (Enter / klik)', undefined, 840);
-  }
-
-  function drawOver(world) {
-    context.fillStyle = 'rgba(13,14,42,0.5)';
-    context.fillRect(0, FIELD.tableTop, FIELD.width, FIELD.tableBottom - FIELD.tableTop);
-    const stats = world.state.stats;
-    const lines = [`SKOR AKHIR  ${formatNumber(world.state.score)}`];
-    if (world.state.score >= world.state.best && world.state.score > 0) lines.push('★ NEW HIGH SCORE! ★');
-    const rows = [];
-    if (stats.hits > 0) rows.push(`Pukulan: ${stats.hits}`);
-    if (stats.ramps > 0) rows.push(`Ramp: ${stats.ramps}`);
-    if (stats.bumpers > 0) rows.push(`Bumper: ${stats.bumpers}`);
-    if (stats.maxLanterns > 0) rows.push(`Lentera terbanyak: ${stats.maxLanterns}/12`);
-    if (stats.bestCombo > 1) rows.push(`Combo terbaik: ×${stats.bestCombo}`);
-    if (stats.jackpots > 0) rows.push(`Jackpot: ${stats.jackpots}×`);
-    if (stats.extraBalls > 0) rows.push(`Extra Ball: ${stats.extraBalls}×`);
-    if (stats.skillShots > 0) rows.push(`Skill Shot: ${stats.skillShots}×`);
-    const playTime = world.state.playTime;
-    if (playTime > 0) {
-      const minutes = Math.floor(playTime / 60);
-      const seconds = Math.floor(playTime % 60);
-      rows.push(`Waktu: ${minutes}:${String(seconds).padStart(2, '0')}`);
+    let lineY = panelY + 208;
+    for (const line of lines) {
+      text(line, TABLE_CENTRE_X, lineY, 15, PALETTE.muted, 'center');
+      lineY += 26;
     }
-    for (const row of rows) lines.push(row);
-    drawPanel('FESTIVAL SELESAI', lines, '↻ MAIN LAGI  (Enter)      MENU  (Esc)');
+    const blink = 0.6 + 0.4 * Math.sin(state.elapsed * 3);
+    context.globalAlpha = blink;
+    text('▶  TEKAN ENTER UNTUK MULAI', TABLE_CENTRE_X, panelY + 330, 22, PALETTE.goldBright, 'center', true);
+    context.globalAlpha = 1;
+    text('Z / : flipper   ·   Spasi: luncurkan   ·   N: goyang meja', TABLE_CENTRE_X, panelY + 366, 14, PALETTE.muted, 'center');
+    if (best > 0) text('TERBAIK  ' + formatNumber(best), TABLE_CENTRE_X, panelY + 392, 14, PALETTE.muted, 'center');
   }
 
-  function drawTable(world) {
-    const time = world.state.time;
-    // The night sky: a dark indigo gradient, warmer toward the bottom,
-    // instead of one flat colour — then the kawung lattice, the skyline,
-    // the fireworks and the centrepiece turn it into a scene.
-    const bg = context.createLinearGradient(0, FIELD.tableTop, 0, FIELD.tableBottom);
-    bg.addColorStop(0, PALETTE.skyTop);
-    bg.addColorStop(0.55, PALETTE.table);
-    bg.addColorStop(1, PALETTE.skyBottom);
-    context.fillStyle = bg;
-    roundRect(8, FIELD.tableTop, FIELD.width - 16, FIELD.tableBottom - FIELD.tableTop, 10);
+  function drawPausedPanel() {
+    context.fillStyle = 'rgba(5, 6, 15, 0.7)';
+    context.fillRect(TABLE.x, TABLE.y, TABLE.width, TABLE.height);
+    text('JEDA', TABLE_CENTRE_X, 340, 52, PALETTE.text, 'center', true);
+    text('Tekan P untuk lanjut', TABLE_CENTRE_X, 384, 18, PALETTE.muted, 'center');
+  }
+
+  function drawOverPanel(state, best) {
+    const stats = state.missions.state.stats;
+    context.fillStyle = 'rgba(5, 6, 15, 0.78)';
+    context.fillRect(TABLE.x, TABLE.y, TABLE.width, TABLE.height);
+    const panelX = TABLE.x + 96;
+    const panelY = 140;
+    context.fillStyle = 'rgba(23, 26, 56, 0.96)';
+    roundRect(panelX, panelY, 480, 420, 14);
     context.fill();
-    context.strokeStyle = PALETTE.tableEdge;
-    context.lineWidth = 2;
-    context.stroke();
-    drawKawung();
-    // A soft vignette darkening the table's edges, over the background only.
-    const vignette = context.createRadialGradient(640, 392, 260, 640, 392, 720);
-    vignette.addColorStop(0, 'rgba(8,8,28,0)');
-    vignette.addColorStop(1, 'rgba(8,8,28,0.32)');
-    context.fillStyle = vignette;
-    roundRect(8, FIELD.tableTop, FIELD.width - 16, FIELD.tableBottom - FIELD.tableTop, 10);
-    context.fill();
-    drawSkyline();
-    drawSkyFireworks(time);
-    drawCenterpiece(time);
-    drawOrbitTrack(time);
-    drawLanternPosts(time);
-    // The walls, drawn as gold rails.
     context.strokeStyle = PALETTE.gold;
-    context.lineWidth = 3;
-    context.beginPath();
-    context.moveTo(8, 100);
-    context.lineTo(1272, 100);
-    context.moveTo(8, 100);
-    context.lineTo(8, 660);
-    context.moveTo(1272, 100);
-    context.lineTo(1272, 660);
+    context.lineWidth = 2;
+    roundRect(panelX, panelY, 480, 420, 14);
     context.stroke();
-    drawLanes(world);
-    drawBumpers(world);
-    drawTargets(world);
-    drawRamps(world);
-    drawSlingshots(world);
-    drawInOutLanes(world);
-    drawPlunger(world);
-    // The drain chute between the flipper tips.
-    context.fillStyle = '#0a0a20';
-    context.beginPath();
-    context.moveTo(560, 690);
-    context.lineTo(720, 690);
-    context.lineTo(720, 702);
-    context.lineTo(560, 702);
-    context.closePath();
-    context.fill();
-    const anySave = world.state.balls.some((ball) => ball.saveTimer > 0);
-    if (anySave) {
-      context.save();
-      context.shadowColor = PALETTE.ok;
-      context.shadowBlur = 14;
-      context.strokeStyle = PALETTE.ok;
-      context.lineWidth = 3;
-      context.beginPath();
-      context.moveTo(560, 690);
-      context.lineTo(720, 690);
-      context.stroke();
-      context.restore();
-      text('BALL SAVE', 640, 678, 12, PALETTE.ok, 'center', 'bold');
-    } else {
-      text('DRAIN', 640, 678, 13, '#8b93a3', 'center', 'bold');
+    text('FESTIVAL SELESAI', TABLE_CENTRE_X, panelY + 66, 40, PALETTE.goldBright, 'center', true);
+    text('SKOR AKHIR', TABLE_CENTRE_X, panelY + 106, 15, PALETTE.muted, 'center', true);
+    text(formatNumber(state.missions.state.score), TABLE_CENTRE_X, panelY + 158, 52, PALETTE.text, 'center', true);
+    if (state.missions.state.score >= best && best > 0) {
+      text('★ REKOR BARU ★', TABLE_CENTRE_X, panelY + 192, 18, PALETTE.goldBright, 'center', true);
     }
-    drawFlippers(world);
-    drawBall(world);
-    world.drawParticles(context);
+    // Only statistics that actually happened are shown — no zero rows.
+    const rows = [];
+    if (stats.hits > 0) rows.push('Pukulan: ' + stats.hits);
+    if (stats.ramps > 0) rows.push('Ramp dilewati: ' + stats.ramps);
+    if (stats.bumpers > 0) rows.push('Bumper kena: ' + stats.bumpers);
+    if (stats.maxLanterns > 0) rows.push('Lentera terbanyak: ' + stats.maxLanterns + '/12');
+    if (stats.bestCombo >= 5) rows.push('Combo terbaik: ×' + (stats.bestCombo >= 20 ? 5 : stats.bestCombo >= 10 ? 3 : 2));
+    if (stats.jackpots > 0) rows.push('Jackpot dimenangkan: ' + stats.jackpots + '×');
+    if (stats.extraBalls > 0) rows.push('Extra ball: ' + stats.extraBalls + '×');
+    if (stats.skillShots > 0) rows.push('Skill shot: ' + stats.skillShots + '× dari ' + stats.launches + ' luncuran');
+    const minutes = Math.floor(stats.timeSeconds / 60);
+    const seconds = Math.floor(stats.timeSeconds % 60);
+    rows.push('Waktu: ' + minutes + ':' + String(seconds).padStart(2, '0'));
+    let rowY = panelY + 226;
+    for (const row of rows) {
+      text(row, TABLE_CENTRE_X, rowY, 17, PALETTE.panelText, 'center');
+      rowY += 26;
+    }
+    const blink = 0.6 + 0.4 * Math.sin(state.elapsed * 3);
+    context.globalAlpha = blink;
+    text('↻  TEKAN ENTER UNTUK MAIN LAGI', TABLE_CENTRE_X, panelY + 388, 20, PALETTE.goldBright, 'center', true);
+    context.globalAlpha = 1;
   }
 
-  /** Paint one frame: the backdrop, the table, the HUD and the screen's panel. */
-  function draw(world, screen, best) {
+  /** Paint one frame: background, panels, table, balls, then the screen's panel. */
+  function draw(state, screen, best) {
     context.setTransform(1, 0, 0, 1, 0, 0);
     context.fillStyle = PALETTE.backdrop;
     context.fillRect(0, 0, canvas.width, canvas.height);
-    const shakeX = world.state.shake > 0 ? (Math.sin(world.state.time * 90) * world.state.shake) : 0;
-    context.setTransform(view.scale, 0, 0, view.scale, view.x + shakeX, view.y);
-    drawTable(world);
-    drawHud(world);
-    drawBanner(world);
-    drawControlStrip();
-    if (screen === SCREEN_TITLE) drawTitle(world);
-    else if (screen === SCREEN_PAUSED) drawPanel('JEDA', ['Bola menunggu di meja.'], 'Tekan P untuk lanjut');
-    else if (screen === SCREEN_OVER) drawOver(world);
+    const shakeX = state.shake > 0 ? (Math.sin(state.elapsed * 90) * 3 * state.shake) : 0;
+    context.setTransform(view.scale, 0, 0, view.scale, view.x + shakeX * view.scale, view.y);
+    drawBackground(state);
+    drawTableBase(state);
+    drawWalls(state);
+    drawLanes(state);
+    drawRamps(state);
+    drawBumpers(state);
+    drawTargets(state);
+    drawSlingshots(state);
+    drawSideLanes(state);
+    drawFlippers(state);
+    drawDrain(state);
+    drawPlunger(state);
+    drawBalls(state);
+    drawParticles(state);
+    drawBanner(state);
+    drawLeftPanel(state, best);
+    drawRightPanel(state);
+    if (screen === SCREEN_TITLE) drawTitlePanel(state, best);
+    else if (screen === SCREEN_PAUSED) drawPausedPanel();
+    else if (screen === SCREEN_OVER) drawOverPanel(state, best);
   }
 
   resize();
   window.addEventListener('resize', resize);
-  return { draw };
+  return { draw, cssView };
 }
